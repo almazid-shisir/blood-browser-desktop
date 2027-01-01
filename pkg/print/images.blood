@@ -1,0 +1,133 @@
+namespace print
+
+/// PDF DCTDecode accepts ordinary grayscale and RGB JPEGs. Convert CMYK,
+/// rotated EXIF pictures, and other formats through paint's decoder.
+priv fn jpeg_channels(b: [u8]) -> u8 {
+    if b.len() < 4 || b[0] != 255 || b[1] != 216 { return 0 }
+    let at: u64 = 2
+    while at+4 <= b.len() && b[at] == 255 {
+        let marker = b[at+1]
+        if marker == 255 { at += 1; continue }
+        let size = b[at+2].to_u64()*256+b[at+3].to_u64()
+        if size < 2 || at+2+size > b.len() { return 0 }
+        if marker is 192 | 193 | 194 && size >= 8 && b[at+4] == 8 { return b[at+9] }
+        at += size+2
+    }
+    0
+}
+priv fn all_opaque(px: [u8], bytes: u64) -> bool {
+    let i: u64 = 0
+    while i + 32 <= bytes {
+        if (std.simd.u8x32.load(px, i) == 255u8).bitmask() & 0x88888888 != 0x88888888 { return false }
+        i += 32
+    }
+    while i < bytes { if px[i + 3] != 255 { return false }; i += 4 }
+    true
+}
+@overflow(wrap)
+priv fn pixels(mut w: Writer, bm: raster.Bitmap) -> u64 {
+    let count = bm.w.to_u64()*bm.h.to_u64()
+    let bytes = count*4
+    if count == 0 || count > 67_108_864 || bytes > bm.px.len() { return 0 }
+    let src = bm.px.view_of()
+    let rgb_data = Vec.zeroed_u8(count*3)
+    let dst = rgb_data.view_of_mut()
+    let common = "/Type /XObject /Subtype /Image /Width ${bm.w} /Height ${bm.h} /BitsPerComponent 8"
+    if all_opaque(src, bytes) {
+        let rgb = std.simd.u8x16.from_array([0,1,2,4,5,6,8,9,10,12,13,14,0,0,0,0])
+        let i: u64 = 0
+        let at: u64 = 0
+        while i + 24 <= bytes {
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(std.simd.u8x16.load(src, i), rgb), mut dst, at)
+            i += 16
+            at += 12
+        }
+        while i < bytes {
+            dst[at] = src[i]; dst[at + 1] = src[i + 1]; dst[at + 2] = src[i + 2]
+            i += 4; at += 3
+        }
+        return stream(mut w,"$common /ColorSpace /DeviceRGB ",rgb_data)
+    }
+    let alpha = Vec.zeroed_u8(count)
+    let adst = alpha.view_of_mut()
+    for i in 0..count {
+        let s = i * 4
+        let d = i * 3
+        let a = src[s + 3]
+        adst[i] = a
+        if a == 255 || a == 0 {
+            dst[d] = src[s]; dst[d + 1] = src[s + 1]; dst[d + 2] = src[s + 2]
+        } else {
+            let au = a.to_u32()
+            let inv = ((255u32 << 16) + au - 1) / au
+            for j in 0u64..3 {
+                let t = (src[s + j].to_u32() * inv + 32768) >> 16
+                dst[d + j] = if t > 255 { 255 } else { t.to_u8() }
+            }
+        }
+    }
+    let id = stream(mut w,"$common /ColorSpace /DeviceGray",alpha)
+    stream(mut w,"$common /ColorSpace /DeviceRGB /SMask $id 0 R",rgb_data)
+}
+priv fn image_object(mut w: Writer, pic: paint.Picture) -> u64 {
+    match pic {
+        .Pixels(bm) => pixels(mut w,bm)
+        .Encoded(e) => {
+            if e.jpeg && e.orientation == 1 && e.w != 0 && e.h != 0 {
+                let channels = jpeg_channels(e.bytes)
+                if channels == 1 || channels == 3 {
+                    let space = if channels == 3 { "DeviceRGB" } else { "DeviceGray" }
+                    return raw_stream(mut w,"/Type /XObject /Subtype /Image /Width ${e.w} /Height ${e.h} /BitsPerComponent 8 /ColorSpace /$space /Filter /DCTDecode",e.bytes)
+                }
+            }
+            let bm = e.decode(e.w.to_f32(),e.h.to_f32()) ?? return 0
+            pixels(mut w,bm)
+        }
+        _ => 0
+    }
+}
+priv fn picture(mut p: Pdf, mut s: str, images: paint.Images, ix: u32, dst: base.Rect, part: base.Rect, alpha: f32) {
+    if ix >= images.items.len() || part.is_empty() { return }
+    let id = p.images.get(ix) ?? 0
+    if !p.images.contains(ix) {
+        id = image_object(mut p.w,images.items[ix])
+        p.images.insert(ix,id)
+        if id != 0 { p.objects.push("/X$id $id 0 R ") }
+    }
+    if id == 0 { return }
+    let w = dst.w/part.w
+    let h = dst.h/part.h
+    s.push("q\n${rect(dst)}W n\n")
+    opacity(mut p,mut s,alpha,.SrcOver)
+    s.push("${num(w)} 0 0 ${num(-h)} ${num(dst.x-part.x*w)} ${num(dst.y+(1.0-part.y)*h)} cm /X$id Do\nQ\n")
+}
+priv fn bitmap(mut p: Pdf, mut s: str, bm: raster.Bitmap, dst: base.Rect, a: f32) {
+    let id = pixels(mut p.w,bm)
+    if id == 0 { return }
+    p.objects.push("/X$id $id 0 R ")
+    place_bitmap(mut p,mut s,id,dst,a)
+}
+priv fn place_bitmap(mut p:Pdf,mut s:str,id:u64,dst:base.Rect,a:f32) {
+    s.push("q\n")
+    opacity(mut p,mut s,a,.SrcOver)
+    s.push("${num(dst.w)} 0 0 ${num(-dst.h)} ${num(dst.x)} ${num(dst.bottom())} cm /X$id Do\nQ\n")
+}
+priv fn pattern(mut p: Pdf, mut s: str, q: raster.Path, rule: raster.FillRule, bm: raster.Bitmap, m: base.Affine, a: f32) {
+    let tile = pixels(mut p.w,bm)
+    if tile == 0 { return }
+    let dict = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 ${bm.w} ${bm.h}] /XStep ${bm.w} /YStep ${bm.h} /Matrix [${num(m.a)} ${num(m.b)} ${num(m.c)} ${num(m.d)} ${num(m.e)} ${num(m.f)}] /Resources << /XObject << /Tile $tile 0 R >> >>"
+    let id = stream(mut p.w,dict,"${bm.w} 0 0 -${bm.h} 0 ${bm.h} cm /Tile Do")
+    // A pattern matrix maps to *default* user space. A local form
+    // captures the current CSS transform as its default, including y flip.
+    let box = q.bounds()
+    if box.is_empty() { return }
+    let form = "/Pattern cs /P scn\n"
+    path(mut form,q)
+    form.push(if rule is .EvenOdd { "f*\n" } else { "f\n" })
+    let bounds = "${num(box.x)} ${num(box.y)} ${num(box.right())} ${num(box.bottom())}"
+    let xid = stream(mut p.w,"/Type /XObject /Subtype /Form /BBox [$bounds] /Resources << /Pattern << /P $id 0 R >> >>",form)
+    p.objects.push("/X$xid $xid 0 R ")
+    s.push("q\n")
+    opacity(mut p,mut s,a,.SrcOver)
+    s.push("/X$xid Do Q\n")
+}

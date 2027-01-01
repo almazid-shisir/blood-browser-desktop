@@ -1,0 +1,15 @@
+/// Blood Browser Desktop: the native GUI shell (Zen/Vivaldi-style tabs,
+/// workspaces, split view, glance, web panels and built-in apps) over the
+/// Blood engine in `pkg/app`, which it drives as a subprocess.
+Package {
+    name: "desktop"
+    version: "0.1.0"
+    entry: "desktop.main"
+    caps: []
+    test_caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

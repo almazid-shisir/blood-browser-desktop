@@ -1,0 +1,71 @@
+name: Desktop
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld curl git ca-certificates fonts-liberation
+      - name: Install Blood 0.0.21
+        run: |
+          tmp=$(mktemp -d)
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh -o "$tmp/install"
+          echo "56f2d69efbca86a911f67daf073b426152a68a7cae29757f5aa83f20b8008a10  $tmp/install" | sha256sum -c -
+          sh "$tmp/install" --version 0.0.21
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Fetch packages and test the desktop shell headlessly
+        run: |
+          blood --version
+          blood pkg fetch
+          blood test desktop
+      - name: Build the desktop shell
+        run: blood build desktop.main -o blood-browser-desktop
+      - name: Headless about-page load (no engine needed)
+        run: ./blood-browser-desktop --headless-load about:home
+
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools and swap (engine build peaks near 17 GB)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld curl git ca-certificates fonts-liberation
+          sudo fallocate -l 16G /swapfile || true
+          sudo chmod 600 /swapfile || true
+          sudo mkswap /swapfile || true
+          sudo swapon /swapfile || true
+      - name: Install Blood 0.0.21
+        run: |
+          tmp=$(mktemp -d)
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh -o "$tmp/install"
+          echo "56f2d69efbca86a911f67daf073b426152a68a7cae29757f5aa83f20b8008a10  $tmp/install" | sha256sum -c -
+          sh "$tmp/install" --version 0.0.21
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build engine and desktop, then smoke both headlessly
+        run: |
+          export BLOOD_QUERY_V2_COLD=1
+          blood --version
+          blood pkg fetch
+          blood build app.main -o blood-browser
+          blood build desktop.main -o blood-browser-desktop
+          ./blood-browser text --html '<h1>Engine ok</h1><p>Paragraph</p>'
+          ./blood-browser markdown --html '<h1>Engine ok</h1><p>Paragraph</p>'
+          ./blood-browser screenshot --viewport 640x360 --html '<h1>Engine ok</h1>' -o page.png
+          test -s page.png
+          ./blood-browser pdf --html '<h1>Engine ok</h1>' -o page.pdf
+          test -s page.pdf
+          ./blood-browser-desktop --check-engine
+          ./blood-browser-desktop --headless-load https://example.com

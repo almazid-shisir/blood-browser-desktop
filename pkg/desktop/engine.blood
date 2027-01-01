@@ -1,0 +1,92 @@
+/// Bridge to the Blood engine binary (`blood-browser`, built from `pkg/app`).
+/// The desktop shell never renders pages itself: every load, screenshot, PDF
+/// and feed refresh is a real engine subprocess run (JavaScript included).
+namespace desktop
+
+/// Where the engine hides, in order: $BLOOD_BROWSER_ENGINE, a sibling of this
+/// executable named `blood-browser`, then PATH.
+pub fn find_engine() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let env = std.sys.Env.var("BLOOD_BROWSER_ENGINE") ?? ""
+    if !env.is_empty() { return base.own(env) }
+    let me = std.sys.Process.self_path() ?? ""
+    if !me.is_empty() {
+        var last: u64 = 0
+        var seen = false
+        for i in 0..me.len() {
+            if me.byte(i) == 47u8 {
+                last = i
+                seen = true
+            }
+        }
+        if seen && last > 0 {
+            let cand = "${me[0..last]}/blood-browser"
+            if std.sys.Fs.exists(cand) { return base.own(cand) }
+        }
+    }
+    "blood-browser"
+}
+
+pub struct EngineResult {
+    pub ok: bool = false
+    pub stdout: str = ""
+    pub message: str = ""
+}
+
+/// Run the engine with `args`, capturing stdout. `secs` is the wall-clock cap.
+pub fn run_engine(args: Vec<str>, secs: u64) -> EngineResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let exe = find_engine()
+    var cmd = std.sys.command(exe)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, secs * 1_000_000_000)
+    let out = std.sys.Process.run_status(cmd) ?? return EngineResult { ok: false, message: "engine did not start: ${exe}" }
+    if out.timed_out { return EngineResult { ok: false, message: "engine timed out" } }
+    if out.status is .Code { code: 0 } {
+        return EngineResult { ok: true, stdout: base.own(out.stdout), message: "" }
+    }
+    EngineResult { ok: false, stdout: base.own(out.stdout), message: "engine exit ${out.stdout}" }
+}
+
+/// Load a tab's page as Markdown through the engine.
+pub fn load_page(mut s: State, tab_id: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let ix = s.tab_ix(tab_id) ?? return
+    let url = base.own(s.tabs[ix].url)
+    if url == "about:home" || url.is_empty() {
+        s.set_tab_content(tab_id, "Home", "# Blood Browser Desktop\n\nAbout pages are built in. Type a web address to load a real page through the Blood engine.\n", false)
+        return
+    }
+    let r = run_engine(["markdown", url], 30)
+    if r.ok {
+        let title = title_of(r.stdout, url)
+        s.set_tab_content(tab_id, title, base.own(r.stdout), false)
+        s.status = base.own("Loaded ${url}")
+    } else {
+        s.set_tab_content(tab_id, "Failed to load", "# Failed to load\n\n${url}\n\n${r.message}\n\n${r.stdout}\n", true)
+        s.status = base.own("Load failed: ${url}")
+    }
+}
+
+/// Save a real PNG screenshot of a tab through the engine; returns the path.
+pub fn screenshot_page(s: State, tab_id: u64, out_path: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let ix = s.tab_ix(tab_id) ?? return ""
+    let url = base.own(s.tabs[ix].url)
+    let r = run_engine(["screenshot", "--viewport", "1280x800", url, "-o", base.own(out_path)], 60)
+    if r.ok { base.own(out_path) } else { "" }
+}
+
+/// Save a real PDF of a tab through the engine; returns the path.
+pub fn pdf_page(s: State, tab_id: u64, out_path: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let ix = s.tab_ix(tab_id) ?? return ""
+    let url = base.own(s.tabs[ix].url)
+    let r = run_engine(["pdf", url, "-o", base.own(out_path)], 60)
+    if r.ok { base.own(out_path) } else { "" }
+}
+
+/// Refresh one feed by listing the engine's links for its URL.
+pub fn refresh_feed(mut s: State, feed_url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } -> u64 {
+    let r = run_engine(["links", base.own(feed_url)], 30)
+    if !r.ok { return 0 }
+    let items = items_from_links(r.stdout, feed_url)
+    s.add_feed_items(items)
+}

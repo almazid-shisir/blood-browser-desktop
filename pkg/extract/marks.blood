@@ -1,0 +1,255 @@
+/// What a table's cell says that holds a picture and not a word: the check marks and crosses of a comparison of plans.
+namespace extract
+
+/// The mark for cell `cell`, or nothing when it shows nothing. A label says it best, then what the picture is called, then its
+/// strokes, then text beside it that is kept for screen readers; a picture that stays unknown is a dot, so that the cell
+/// doesn't look empty.
+priv fn cell_mark(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag], known: [ClassFlag], cell: base.NodeId) -> str {
+    let drawn = false
+    let unseen: str = ""
+    let named: Option<str> = .None
+    let strokes: Vec<Vec<(f64, f64)>> = []
+    let plain = true
+    let hops: u64 = 0
+    let at = doc.next_in(cell, cell)
+    while at.is_some() && hops < 200 {
+        hops += 1
+        let n: view dom.Node = doc.nodes[at.ix]
+        if !(n.kind is .Element) { at = doc.next_in(at, cell); continue }
+        // The title of a drawing is never displayed, but it is what screen readers say.
+        let title = n.ns is .Svg && doc.atoms.text(n.name) == "title"
+        if !title && hidden_label(doc, styles, at) { at = doc.next_skipping(at, cell); continue }
+        if styles is .Some(st) && !title && at.ix.to_u64() < st.of_node.len() && st.of_node[at.ix] != css.NO_STYLE {
+            if has_glyph(st, at) { drawn = true }
+        }
+        let calls = "${attr_or(doc, at, base.atom.CLASS)} ${attr_or(doc, at, base.atom.ID)}"
+        for a in [base.atom.ARIA_LABEL, base.atom.TITLE] {
+            let said = base.own(attr_or(doc, at, a).trim())
+            if said.is_empty() { continue }
+            if names_picture(said) { calls.push(" "); calls.push(said); continue }
+            return label_mark(said) ?? said
+        }
+        for x in n.attrs { if x.name == base.atom.HREF { calls.push(" "); calls.push(x.value) } }
+        if doc.atoms.find("data-icon") is .Some(i) { calls.push(" "); calls.push(attr_or(doc, at, i)) }
+        if named.is_none() { named = mark_of(calls) }
+        if n.ns is .Svg {
+            let tag = doc.atoms.text(n.name)
+            if tag == "svg" { drawn = true }
+            if tag == "path" { if !path_strokes(attr_text(doc, at, "d"), mut strokes) { plain = false } }
+            if tag == "polyline" || tag == "polygon" { if !path_strokes("M${attr_text(doc, at, "points")}", mut strokes) { plain = false } }
+            if tag == "line" { if !path_strokes("M${attr_text(doc, at, "x1")} ${attr_text(doc, at, "y1")}L${attr_text(doc, at, "x2")} ${attr_text(doc, at, "y2")}", mut strokes) { plain = false } }
+            // Drawing programs put names of their own here, "Page 1": only a title that speaks of a mark counts.
+            if title && named.is_none() {
+                let t = base.own(doc.text_content(at).trim())
+                if mark_of(t) is .Some(m) { named = .Some(if names_picture(t) { m.clone() } else { label_mark(t) ?? t }) }
+            }
+        } else if unseen.is_empty() {
+            unseen = unseen_text(doc, styles, tags, known, at)
+        }
+        at = doc.next_in(at, cell)
+    }
+    if named is .Some(m) { return m.clone() }
+    if !drawn { return "" }
+    if plain && shape_of(strokes) is .Some(m) { return m.clone() }
+    if !unseen.is_empty() { return label_mark(unseen) ?? unseen }
+    "•"
+}
+
+priv fn hidden_label(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId) -> bool {
+    if styles is .Some(st) && n.ix.to_u64() < st.of_node.len() && st.of_node[n.ix] != css.NO_STYLE {
+        let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
+        return c.display is .None || c.content_visibility_hidden
+    }
+    doc.has_attr(n, base.atom.HIDDEN)
+}
+
+/// The text of `n` when it is there for screen readers only, as with `sr-only`, or "".
+priv fn unseen_text(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag], known: [ClassFlag], n: base.NodeId) -> str {
+    let flags = flags_of(doc, n, known)
+    if flags & CF_ICON != 0 { return "" }
+    // Without styles only the class tells it from text that nobody gets.
+    if styles.is_none() && flags & CF_HIDDEN == 0 { return "" }
+    if !(shows(doc, styles, n, tag_of(tags, doc.nodes[n.ix]), tags, known) is .No) { return "" }
+    let text = ""
+    let at = doc.next_in(n, n)
+    while at.is_some() {
+        let child: view dom.Node = doc.nodes[at.ix]
+        if child.kind is .Element && hidden_label(doc, styles, at) { at = doc.next_skipping(at, n); continue }
+        if child.kind is .Text | .CData { text.push(child.text) }
+        at = doc.next_in(at, n)
+    }
+    collapse(text)
+}
+
+priv fn attr_text(doc: dom.Document, n: base.NodeId, name: str) -> str {
+    if doc.atoms.find(name) is .Some(a) { return base.own(attr_or(doc, n, a)) }
+    // Attributes of svg keep their case, and not every name is known.
+    for x in doc.nodes[n.ix].attrs { if doc.atoms.text(x.name) == name { return x.value.clone() } }
+    ""
+}
+
+/// What one word says about a cell, or "".
+priv fn mark_word(word: str) -> str {
+    match word {
+        "check" | "checkmark" | "checked" | "tick" | "yes" | "included" | "available" => "✓"
+        "cross" | "xmark" | "times" | "close" | "no" | "x" | "excluded" | "unavailable" | "unchecked" => "✗"
+        "dash" | "minus" | "hyphen" => "–"
+        _ => ""
+    }
+}
+
+/// Whether a label is the name of a picture, `icon-check`, and not a phrase.
+priv fn names_picture(said: str) -> bool {
+    for b in std.bytes.of_str(said) { if is_ws(b) { return false } }
+    said.contains("-") || said.contains("_")
+}
+
+/// The runs of letters in `s`, in lower case.
+priv fn letter_runs(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let low = std.text.lower(s)
+    for b in std.bytes.of_str(low) {
+        if b >= 'a' && b <= 'z' { word.push_byte(b); continue }
+        if !word.is_empty() { out.push(word.clone()) }
+        word = ""
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// The mark that a label stands for when it says nothing else: "Yes", "Green check mark". In "Not included", "No limits" or
+/// "Included in Pro" the other words count too, and the label itself is the answer.
+priv fn label_mark(said: str) -> Option<str> {
+    let found = ""
+    // Letters that aren't English belong to words that aren't on the list.
+    for b in std.bytes.of_str(said) { if b >= 128 || b >= '0' && b <= '9' { return .None } }
+    for word in letter_runs(said) {
+        if word is "mark" | "icon" | "sign" | "symbol" | "circle" | "heavy" | "green" | "red" | "white" | "black" { continue }
+        let m = mark_word(word)
+        if m.is_empty() || !found.is_empty() && found != m { return .None }
+        found = m
+    }
+    if found.is_empty() { .None } else { .Some(found) }
+}
+
+/// What names like `icon-check`, `#cross` or `fa fa-times` mean. Whole words only: `checkout` isn't a check mark. Classes that
+/// lay the picture out aren't names of it: `no-print`, `gap-x-3` and `checked:bg-white` say nothing about the cell.
+priv fn mark_of(names: str) -> Option<str> {
+    let found: Option<str> = .None
+    for name in words(names) {
+        // What stands before a colon is a condition or the set that an icon is from: `hover:`, `mdi:check`.
+        let from: u64 = 0
+        for i in 0..name.len() { if name.byte(i) == ':' { from = i + 1 } }
+        let parts = letter_runs(name[from..])
+        let before = ""
+        for i in 0..parts.len() {
+            let part = parts[i].clone()
+            let m = mark_word(part)
+            let placed = part == "no" && i + 1 < parts.len() || part == "x" && is_axis(before)
+            if !m.is_empty() && !placed {
+                let denied = m == "✓" && (before == "not" || before == "no")
+                found = .Some(if denied { "✗" } else { m })
+            }
+            before = move part
+        }
+    }
+    found
+}
+
+/// Whether an `x` after this word is a direction: `overflow-x-auto`, `translate-x-1`.
+priv fn is_axis(before: str) -> bool {
+    before is "gap" | "space" | "overflow" | "overscroll" | "scroll" | "translate" | "scale" | "skew" | "rotate" | "divide" | "inset" | "border" | "repeat" | "pan" | "snap" | "flip" | "resize"
+}
+
+/// The points of a path that has only straight lines, one list per stroke. False for curves.
+priv fn path_strokes(d: str, mut out: Vec<Vec<(f64, f64)>>) -> bool {
+    let b: [u8] = d
+    let i: u64 = 0
+    let cmd: u8 = 0
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let start = (0.0f64, 0.0f64)
+    let n: u64 = 0
+    while i < b.len() && n < 400 {
+        n += 1
+        let c = b[i]
+        if c == ' ' || c == ',' || c == '\n' || c == '\t' || c == '\r' { i += 1; continue }
+        if c == 'z' || c == 'Z' { if out.len() > 0 { let k = out.len() - 1; out[k].push(start) }; x = start.0; y = start.1; i += 1; cmd = c; continue }
+        if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+            if !(c is 'M' | 'm' | 'L' | 'l' | 'H' | 'h' | 'V' | 'v') { return false }
+            cmd = c
+            i += 1
+            continue
+        }
+        let near = cmd >= 'a'
+        if cmd == 'H' || cmd == 'h' {
+            let v = path_number(b, mut i) ?? return false
+            x = if near { x + v } else { v }
+        } else if cmd == 'V' || cmd == 'v' {
+            let v = path_number(b, mut i) ?? return false
+            y = if near { y + v } else { v }
+        } else {
+            let u = path_number(b, mut i) ?? return false
+            while i < b.len() && (b[i] == ' ' || b[i] == ',' || b[i] == '\n') { i += 1 }
+            let v = path_number(b, mut i) ?? return false
+            x = if near { x + u } else { u }
+            y = if near { y + v } else { v }
+            if cmd == 'M' || cmd == 'm' {
+                out.push([(x, y)])
+                start = (x, y)
+                cmd = if near { 'l' } else { 'L' }
+                continue
+            }
+        }
+        if out.is_empty() { return false }
+        let k = out.len() - 1
+        out[k].push((x, y))
+    }
+    true
+}
+
+priv fn path_number(b: [u8], mut i: u64) -> Option<f64> {
+    let from = i
+    if i < b.len() && (b[i] == '-' || b[i] == '+') { i += 1 }
+    let dot = false
+    while i < b.len() && (b[i] >= '0' && b[i] <= '9' || b[i] == '.' && !dot) {
+        if b[i] == '.' { dot = true }
+        i += 1
+    }
+    if i == from { return .None }
+    (try std.num.parse_f64(std.text.from_utf8_lossy(b[from..i]))).ok()
+}
+
+/// A hook, two strokes that cross or a level line, drawn as lines or as the outline of thick ones.
+priv fn shape_of(strokes: Vec<Vec<(f64, f64)>>) -> Option<str> {
+    if strokes.len() == 1 {
+        let s = strokes[0]
+        let closed = s.len() > 3 && s[0] == s[s.len() - 1]
+        let count = if closed { s.len() - 1 } else { s.len() }
+        if count == 2 && !closed && (s[0].1 - s[1].1).abs() < 0.1 { return .Some("–") }
+        if count == 3 && !closed && s[1].1 > s[0].1 && s[1].1 > s[2].1 { return .Some("✓") }
+        if closed && count >= 6 && count <= 8 {
+            // Outline of a hook: the lowest point lies left of the middle or near it, the highest one at the right.
+            let low = s[0]
+            let high = s[0]
+            let left = s[0].0
+            let right = s[0].0
+            for p in s { if p.1 > low.1 { low = p }; if p.1 < high.1 { high = p }; left = std.num.min(left, p.0); right = std.num.max(right, p.0) }
+            let wide = right - left
+            if wide > 0.0 && (low.0 - left) / wide < 0.65 && (high.0 - left) / wide > 0.75 { return .Some("✓") }
+        }
+        if closed && count == 12 {
+            let slanted: u64 = 0
+            for i in 1..s.len() { if (s[i].0 - s[i - 1].0).abs() > 0.1 && (s[i].1 - s[i - 1].1).abs() > 0.1 { slanted += 1 } }
+            if slanted >= 8 { return .Some("✗") }
+        }
+        return .None
+    }
+    if strokes.len() == 2 && strokes[0].len() == 2 && strokes[1].len() == 2 {
+        let a = (strokes[0][1].0 - strokes[0][0].0) * (strokes[0][1].1 - strokes[0][0].1)
+        let b = (strokes[1][1].0 - strokes[1][0].0) * (strokes[1][1].1 - strokes[1][0].1)
+        if a * b < 0.0 { return .Some("✗") }
+    }
+    .None
+}

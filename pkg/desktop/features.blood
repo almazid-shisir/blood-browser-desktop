@@ -1,0 +1,711 @@
+/// Behaviour over the model: workspaces, tabs, stacks, split view, glance,
+/// panels, built-in apps, sessions, settings, quick search, gestures and
+/// spatial navigation. Everything here is pure state logic (no I/O), so the
+/// whole feature set is covered by headless `blood test`s.
+namespace desktop
+
+priv fn own(s: str) -> str { base.own(s) }
+
+pub fn State.alloc(mut s: State) -> u64 {
+    let id = s.next_id
+    s.next_id += 1
+    id
+}
+
+pub fn State.tab_ix(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.workspace_ix(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.workspaces.len() {
+        if s.workspaces[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.stack_ix(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.stacks.len() {
+        if s.stacks[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Turn typed/skipped text into a loadable URL: keep real schemes, prefix bare
+/// domains with https://, and send everything else to a search.
+pub fn normalize_url(raw: str) -> str {
+    let t = raw.trim()
+    if t.is_empty() { return "about:home" }
+    if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("file://") || t.starts_with("about:") {
+        return own(t)
+    }
+    if !t.contains(" ") && t.contains(".") { return "https://${t}" }
+    "https://duckduckgo.com/html/?q=${t.replace(" ", "+")}"
+}
+
+/// The display title for loaded Markdown: first `# ` heading, else first line.
+pub fn title_of(content: str, fallback: str) -> str {
+    for line in content.lines() {
+        let l = line.trim()
+        if l.starts_with("# ") { return own(l[2..l.len()].trim()) }
+        if !l.is_empty() {
+            if l.len() > 72u64 { return own("${l[0..72]}…") }
+            return own(l)
+        }
+    }
+    own(fallback)
+}
+
+// --- workspaces -------------------------------------------------------------
+
+pub fn State.add_workspace(mut s: State, name: str, container: str) -> u64 {
+    let id = s.alloc()
+    s.workspaces.push(Workspace { id: id, name: own(name), icon: "●", container: own(container) })
+    id
+}
+
+pub fn State.switch_workspace(mut s: State, id: u64) {
+    if s.workspace_ix(id).is_none() { return }
+    s.active_workspace = id
+    // land on the first tab of this workspace, or open one
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].workspace == id {
+            s.tabs[i].hibernated = false
+            s.active_tab = s.tabs[i].id
+            return
+        }
+    }
+    let c = own(s.workspaces[s.workspace_ix(id) ?? 0].container)
+    s.add_tab("https://example.com", c)
+}
+
+// --- tabs -------------------------------------------------------------------
+
+pub fn State.add_tab(mut s: State, url: str, container: str) -> u64 {
+    let id = s.alloc()
+    let u = normalize_url(url)
+    s.tabs.push(Tab { id: id, workspace: s.active_workspace, title: own(u), url: u, container: own(container) })
+    s.active_tab = id
+    id
+}
+
+pub fn State.close_tab(mut s: State, id: u64) {
+    let ix = s.tab_ix(id) ?? return
+    let gone_ws = s.tabs[ix].workspace
+    s.tabs.remove(ix)
+    let kept: Vec<u64> = []
+    for p in s.split {
+        if p != id { kept.push(p) }
+    }
+    s.split = kept
+    if s.active_tab == id {
+        s.active_tab = 0
+        for i in 0..s.tabs.len() {
+            if s.tabs[i].workspace == gone_ws {
+                s.active_tab = s.tabs[i].id
+                return
+            }
+        }
+        for i in 0..s.tabs.len() {
+            if s.tabs[i].essential {
+                s.active_tab = s.tabs[i].id
+                s.active_workspace = s.tabs[i].workspace
+                return
+            }
+        }
+        if s.tabs.len() > 0 { s.active_tab = s.tabs[0].id }
+    }
+    if s.tabs.is_empty() { s.add_tab("https://example.com", "Personal") }
+}
+
+pub fn State.activate_tab(mut s: State, id: u64) {
+    let ix = s.tab_ix(id) ?? return
+    s.tabs[ix].hibernated = false
+    s.active_workspace = s.tabs[ix].workspace
+    s.active_tab = id
+}
+
+pub fn State.navigate(mut s: State, id: u64, raw_url: str) {
+    let ix = s.tab_ix(id) ?? return
+    let u = normalize_url(raw_url)
+    let cur = own(s.tabs[ix].url)
+    if !cur.is_empty() && cur != u { s.tabs[ix].back.push(cur) }
+    s.tabs[ix].fwd.clear()
+    s.tabs[ix].url = u
+    s.tabs[ix].failed = false
+    s.tabs[ix].hibernated = false
+    if s.history.len() == 0 || s.history[s.history.len() - 1].url != s.tabs[ix].url {
+        let url2 = own(s.tabs[ix].url)
+        s.history.push(HistoryEntry { url: url2, title: "" })
+    }
+}
+
+pub fn State.go_back(mut s: State, id: u64) -> bool {
+    let ix = s.tab_ix(id) ?? return false
+    if s.tabs[ix].back.len() == 0 { return false }
+    let prev = s.tabs[ix].back.pop() ?? return false
+    let cur = own(s.tabs[ix].url)
+    s.tabs[ix].fwd.push(cur)
+    s.tabs[ix].url = prev
+    true
+}
+
+pub fn State.go_forward(mut s: State, id: u64) -> bool {
+    let ix = s.tab_ix(id) ?? return false
+    if s.tabs[ix].fwd.len() == 0 { return false }
+    let nxt = s.tabs[ix].fwd.pop() ?? return false
+    let cur = own(s.tabs[ix].url)
+    s.tabs[ix].back.push(cur)
+    s.tabs[ix].url = nxt
+    true
+}
+
+pub fn State.set_tab_content(mut s: State, id: u64, title: str, content: str, failed: bool) {
+    let ix = s.tab_ix(id) ?? return
+    s.tabs[ix].title = own(title)
+    s.tabs[ix].content = own(content)
+    s.tabs[ix].failed = failed
+    // keep the newest history title in sync
+    let u = own(s.tabs[ix].url)
+    for i in 0..s.history.len() {
+        if s.history[i].url == u { s.history[i].title = own(title) }
+    }
+}
+
+pub fn State.toggle_essential(mut s: State, id: u64) {
+    let ix = s.tab_ix(id) ?? return
+    s.tabs[ix].essential = !s.tabs[ix].essential
+}
+
+pub fn State.toggle_hibernate(mut s: State, id: u64) {
+    let ix = s.tab_ix(id) ?? return
+    s.tabs[ix].hibernated = !s.tabs[ix].hibernated
+}
+
+pub fn State.hibernate_others(mut s: State, keep: u64) {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].id != keep { s.tabs[i].hibernated = true }
+    }
+}
+
+pub fn State.zoom_by(mut s: State, id: u64, delta: i64) {
+    let ix = s.tab_ix(id) ?? return
+    let z = s.tabs[ix].zoom.to_i64() + delta
+    if z < 25i64 { s.tabs[ix].zoom = 25u64 }
+    if z > 300i64 { s.tabs[ix].zoom = 300u64 }
+    if z >= 25i64 && z <= 300i64 { s.tabs[ix].zoom = z.to_u64() }
+}
+
+/// Tab ids the sidebar shows for the active workspace: essentials first, then
+/// this workspace's tabs, with collapsed stacks showing only their first tab.
+pub fn State.visible_tabs(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].essential { out.push(s.tabs[i].id) }
+    }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].workspace != s.active_workspace || s.tabs[i].essential { continue }
+        if s.tabs[i].stack != 0 {
+            let six = s.stack_ix(s.tabs[i].stack) ?? continue
+            if s.stacks[six].collapsed {
+                // only the first member of a collapsed stack stays visible
+                var first = true
+                for j in 0..s.tabs.len() {
+                    if s.tabs[j].stack == s.tabs[i].stack && s.tabs[j].workspace == s.active_workspace { first = s.tabs[j].id == s.tabs[i].id }
+                }
+                if !first { continue }
+            }
+        }
+        out.push(s.tabs[i].id)
+    }
+    out
+}
+
+pub fn State.step_tab(mut s: State, dir: i64) {
+    let vis = s.visible_tabs()
+    if vis.len() == 0 { return }
+    var ix: u64 = 0
+    for i in 0..vis.len() {
+        if vis[i] == s.active_tab { ix = i }
+    }
+    let n = vis.len().to_i64()
+    let next = ((ix.to_i64() + dir) % n + n) % n
+    s.activate_tab(vis[next.to_u64()])
+}
+
+// --- stacks -----------------------------------------------------------------
+
+pub fn State.create_stack(mut s: State, name: str, ids: Vec<u64>) -> u64 {
+    let id = s.alloc()
+    s.stacks.push(TabStack { id: id, name: own(name) })
+    for t in ids {
+        let ix = s.tab_ix(t) ?? continue
+        s.tabs[ix].stack = id
+    }
+    id
+}
+
+pub fn State.toggle_stack(mut s: State, id: u64) {
+    let ix = s.stack_ix(id) ?? return
+    s.stacks[ix].collapsed = !s.stacks[ix].collapsed
+}
+
+pub fn State.unstack(mut s: State, tab: u64) {
+    let ix = s.tab_ix(tab) ?? return
+    s.tabs[ix].stack = 0
+}
+
+// --- split view -------------------------------------------------------------
+
+pub fn State.split_add(mut s: State, id: u64) {
+    if s.tab_ix(id).is_none() { return }
+    for p in s.split {
+        if p == id { return }
+    }
+    if s.split.len() >= 4 { return }
+    s.split.push(id)
+    if s.split_layout is .Single { s.split_layout = .Vertical }
+}
+
+/// Zen-style toggle: split the active tab with the tab below it, or remove
+/// the active tab from the split when it is already in one.
+pub fn State.split_toggle_active(mut s: State) {
+    for p in s.split {
+        if p == s.active_tab {
+            let kept: Vec<u64> = []
+            for q in s.split {
+                if q != s.active_tab { kept.push(q) }
+            }
+            s.split = kept
+            if s.split.len() < 2 { s.split_layout = .Single }
+            return
+        }
+    }
+    s.split_add(s.active_tab)
+    let vis = s.visible_tabs()
+    for i in 0..vis.len() {
+        if vis[i] == s.active_tab {
+            let nxt = vis[(i + 1) % vis.len()]
+            if nxt != s.active_tab { s.split_add(nxt) }
+        }
+    }
+}
+
+pub fn State.unsplit_all(mut s: State) {
+    s.split.clear()
+    s.split_layout = .Single
+}
+
+pub fn State.set_split_layout(mut s: State, layout: SplitLayout) {
+    s.split_layout = layout
+}
+
+// --- glance -----------------------------------------------------------------
+
+pub fn State.glance_open(mut s: State, url: str, title: str) {
+    s.glance_open = true
+    s.glance_url = normalize_url(url)
+    s.glance_title = own(title)
+}
+
+pub fn State.glance_close(mut s: State) {
+    s.glance_open = false
+    s.glance_url = ""
+    s.glance_title = ""
+    s.glance_content = ""
+}
+
+pub fn State.glance_expand(mut s: State) -> u64 {
+    let u = own(s.glance_url)
+    let c = s.tab_container(s.active_tab)
+    let id = s.add_tab(u, c)
+    s.glance_close()
+    id
+}
+
+pub fn State.glance_to_split(mut s: State) -> u64 {
+    let id = s.glance_expand()
+    // glance_expand closed the glance; remember via active tab
+    s.split_add(id)
+    id
+}
+
+pub fn State.tab_container(s: State, id: u64) -> str {
+    let ix = s.tab_ix(id) ?? return "Personal"
+    own(s.tabs[ix].container)
+}
+
+// --- web panels, notes, bookmarks, history ----------------------------------
+
+pub fn State.add_panel(mut s: State, name: str, url: str) -> u64 {
+    let id = s.alloc()
+    s.panels.push(WebPanel { id: id, name: own(name), url: normalize_url(url) })
+    id
+}
+
+pub fn State.remove_panel(mut s: State, id: u64) {
+    let ix = s.panel_ix(id) ?? return
+    s.panels.remove(ix)
+    if s.active_panel == id { s.active_panel = 0 }
+}
+
+pub fn State.panel_ix(s: State, id: u64) -> Option<u64> {
+    for i in 0..s.panels.len() {
+        if s.panels[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn State.add_note(mut s: State, text: str) -> u64 {
+    if text.trim().is_empty() { return 0 }
+    let id = s.alloc()
+    s.notes.push(Note { id: id, text: own(text) })
+    id
+}
+
+pub fn State.remove_note(mut s: State, id: u64) {
+    for i in 0..s.notes.len() {
+        if s.notes[i].id == id {
+            s.notes.remove(i)
+            return
+        }
+    }
+}
+
+pub fn State.toggle_bookmark(mut s: State, title: str, url: str) -> bool {
+    let u = normalize_url(url)
+    for i in 0..s.bookmarks.len() {
+        if s.bookmarks[i].url == u {
+            s.bookmarks.remove(i)
+            return false
+        }
+    }
+    let id = s.alloc()
+    s.bookmarks.push(Bookmark { id: id, title: own(title), url: u })
+    true
+}
+
+pub fn State.clear_history(mut s: State) {
+    s.history.clear()
+}
+
+// --- feeds, calendar, mail ----------------------------------------------------
+
+pub fn State.add_feed(mut s: State, url: str, title: str) {
+    let u = normalize_url(url)
+    for f in s.feeds {
+        if f.url == u { return }
+    }
+    s.feeds.push(FeedSub { url: u, title: own(title) })
+}
+
+/// Parse engine `links` output lines into feed items (deduped by URL).
+/// Accepts `Title -> https://…` lines and bare-URL lines.
+pub fn items_from_links(text: str, feed: str) -> Vec<FeedItem> {
+    let out: Vec<FeedItem> = []
+    for line in text.lines() {
+        let l = line.trim()
+        if l.is_empty() { continue }
+        var title = l
+        var url = l
+        if l.find(" -> ") is .Some(a) {
+            title = l[0..a].trim()
+            url = l[a + 4..].trim()
+        }
+        if !url.starts_with("http") { url = l }
+        if url.starts_with("http") {
+            out.push(FeedItem { title: own(title), url: own(url), feed: own(feed) })
+        }
+    }
+    out
+}
+
+pub fn State.add_feed_items(mut s: State, items: Vec<FeedItem>) -> u64 {
+    var added: u64 = 0
+    for it in items {
+        var dup = false
+        for old in s.feed_items {
+            if old.url == it.url { dup = true }
+        }
+        if !dup {
+            s.feed_items.push(FeedItem { title: own(it.title), url: own(it.url), feed: own(it.feed) })
+            added += 1
+        }
+    }
+    added
+}
+
+pub fn State.add_event(mut s: State, title: str, day: str, time: str) -> u64 {
+    if title.trim().is_empty() { return 0 }
+    let id = s.alloc()
+    s.events.push(CalEvent { id: id, title: own(title), day: own(day), time: own(time) })
+    id
+}
+
+pub fn State.remove_event(mut s: State, id: u64) {
+    for i in 0..s.events.len() {
+        if s.events[i].id == id {
+            s.events.remove(i)
+            return
+        }
+    }
+}
+
+/// Compose into the local mail store's outbox (no SMTP transport in v1; the
+/// message is kept, listed and marked read like any other local mail).
+pub fn State.compose_mail(mut s: State, to: str, subject: str, body: str) -> u64 {
+    let id = s.alloc()
+    s.mail.push(MailMsg { id: id, from: "me@blood.browser", to: own(to), subject: own(subject), body: own(body), read: true, outbox: true })
+    id
+}
+
+pub fn State.mark_mail_read(mut s: State, id: u64) {
+    for i in 0..s.mail.len() {
+        if s.mail[i].id == id { s.mail[i].read = true }
+    }
+}
+
+pub fn State.unread_mail(s: State) -> u64 {
+    var n: u64 = 0
+    for m in s.mail {
+        if !m.read { n += 1 }
+    }
+    n
+}
+
+// --- sessions -----------------------------------------------------------------
+
+pub fn State.save_session(mut s: State, name: str) {
+    let refs: Vec<TabRef> = []
+    for i in 0..s.tabs.len() {
+        refs.push(TabRef { url: own(s.tabs[i].url), title: own(s.tabs[i].title), workspace: s.tabs[i].workspace, container: own(s.tabs[i].container) })
+    }
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].name == name {
+            s.sessions[i].tabs = refs
+            return
+        }
+    }
+    s.sessions.push(Session { name: own(name), tabs: refs })
+}
+
+pub fn State.restore_session(mut s: State, name: str) -> bool {
+    var found: Option<Vec<TabRef>> = .None
+    for i in 0..s.sessions.len() {
+        if s.sessions[i].name == name { found = .Some(s.sessions[i].tabs.clone()) }
+    }
+    let refs = found ?? return false
+    let ws = s.add_workspace("${name} (session)", "Personal")
+    s.active_workspace = ws
+    for r in refs {
+        if !r.url.is_empty() {
+            s.active_workspace = ws
+            let id = s.add_tab(own(r.url), own(r.container))
+            s.set_tab_content(id, own(r.title), "", false)
+        }
+    }
+    true
+}
+
+// --- settings / toolbar --------------------------------------------------------
+
+pub fn State.toggle_compact(mut s: State) {
+    s.settings.compact = !s.settings.compact
+}
+
+pub fn State.cycle_toolbar_mode(mut s: State) {
+    s.settings.toolbar_mode = (s.settings.toolbar_mode + 1) % 3
+}
+
+pub fn State.tool_visible(s: State, tool: str) -> bool {
+    for t in s.settings.visible_tools {
+        if t == tool { return true }
+    }
+    false
+}
+
+pub fn State.move_tool(mut s: State, tool: str, dir: i64) {
+    let ix = s.tool_ix(tool) ?? return
+    let j = ix.to_i64() + dir
+    if j < 0 || j >= s.settings.visible_tools.len().to_i64() { return }
+    let other = own(s.settings.visible_tools[j.to_u64()])
+    let mine = own(s.settings.visible_tools[to_u64(ix)])
+    s.settings.visible_tools[j.to_u64()] = mine
+    s.settings.visible_tools[ix] = other
+}
+
+pub fn State.tool_ix(s: State, tool: str) -> Option<u64> {
+    for i in 0..s.settings.visible_tools.len() {
+        if s.settings.visible_tools[i] == tool { return .Some(i) }
+    }
+    .None
+}
+
+// --- quick commands, gestures, spatial, chains --------------------------------
+
+/// The built-in command ids Quick Commands and Command Chains can run.
+pub fn command_ids() -> Vec<str> {
+    ["new-tab", "close-tab", "next-tab", "prev-tab", "back", "forward", "reload", "home", "toggle-compact", "toggle-essential", "toggle-hibernate", "hibernate-others", "split-toggle", "unsplit-all", "layout-horizontal", "layout-vertical", "layout-grid", "zoom-in", "zoom-out", "glance-close", "dashboard", "notes", "mail", "calendar", "feed", "history", "bookmarks", "save-session", "quit"]
+}
+
+priv fn hit_rank(label: str, url: str, q: str) -> Option<u64> {
+    let l = std.text.ascii_lower_str(label)
+    let u = std.text.ascii_lower_str(url)
+    if l.starts_with(q) { return .Some(0) }
+    if l.contains(q) { return .Some(1) }
+    if u.contains(q) { return .Some(2) }
+    .None
+}
+
+/// Ranked search over tabs, bookmarks, history, feeds and commands.
+pub fn quick_search(s: State, query: str) -> Vec<QuickHit> {
+    let q = std.text.ascii_lower_str(query.trim())
+    var out: Vec<QuickHit> = []
+    if q.is_empty() { return out }
+    for i in 0..s.tabs.len() {
+        let r = hit_rank(s.tabs[i].title, s.tabs[i].url, q) ?? continue
+        out.push(QuickHit { kind: HIT_TAB, rank: r, id: s.tabs[i].id, url: own(s.tabs[i].url), label: own(s.tabs[i].title) })
+    }
+    for i in 0..s.bookmarks.len() {
+        let r = hit_rank(s.bookmarks[i].title, s.bookmarks[i].url, q) ?? continue
+        out.push(QuickHit { kind: HIT_BOOKMARK, rank: r, id: s.bookmarks[i].id, url: own(s.bookmarks[i].url), label: own(s.bookmarks[i].title) })
+    }
+    for i in 0..s.history.len() {
+        let r = hit_rank(s.history[i].title, s.history[i].url, q) ?? continue
+        out.push(QuickHit { kind: HIT_HISTORY, rank: 3, id: 0, url: own(s.history[i].url), label: own(s.history[i].title) })
+    }
+    for i in 0..s.feed_items.len() {
+        let r = hit_rank(s.feed_items[i].title, s.feed_items[i].url, q) ?? continue
+        out.push(QuickHit { kind: HIT_FEED, rank: r, id: 0, url: own(s.feed_items[i].url), label: own(s.feed_items[i].title) })
+    }
+    for c in command_ids() {
+        let r = hit_rank(c, c, q) ?? continue
+        out.push(QuickHit { kind: HIT_COMMAND, rank: r, id: 0, url: own(c), label: own(c) })
+    }
+    for i in 0..s.chains.len() {
+        let r = hit_rank(s.chains[i].name, s.chains[i].name, q) ?? continue
+        out.push(QuickHit { kind: HIT_COMMAND, rank: r, id: 0, url: "chain:${s.chains[i].name}", label: "chain: ${s.chains[i].name}" })
+    }
+    // stable insertion sort by (rank, label): result sets are small
+    for i in 1..out.len() {
+        var j = i
+        while j > 0 && (out[j].rank < out[j - 1].rank || (out[j].rank == out[j - 1].rank && out[j].label > out[j - 1].label)) {
+            let a = own(out[j].label)
+            let b = own(out[j].url)
+            let ra = out[j].rank
+            let ka = out[j].kind
+            let ia = out[j].id
+            out[j] = out[j - 1]
+            out[j - 1] = QuickHit { kind: ka, rank: ra, id: ia, url: b, label: a }
+            j -= 1
+        }
+    }
+    out
+}
+
+/// Mouse-gesture direction sequence -> command id (Vivaldi-style).
+pub fn gesture_command(seq: str) -> str {
+    match seq {
+        "right" => "forward"
+        "left" => "back"
+        "down" => "close-tab"
+        "up" => "new-tab"
+        "down-right" => "reload"
+        "up-down" => "home"
+        "right-down" => "toggle-hibernate"
+        "left-right" => "split-toggle"
+        _ => ""
+    }
+}
+
+/// Spatial navigation inside a `cols`-wide grid of `count` cells.
+/// dir: 0 up, 1 down, 2 left, 3 right. Stays put at edges.
+pub fn spatial_move(ix: u64, cols: u64, count: u64, dir: u64) -> u64 {
+    if count == 0 || cols == 0 { return 0 }
+    let c = ix % cols
+    let row_start = ix - c
+    if dir == 0u64 {
+        if ix >= cols { return ix - cols }
+        return ix
+    }
+    if dir == 1u64 {
+        let n = ix + cols
+        if n < count { return n }
+        return ix
+    }
+    if dir == 2u64 {
+        if c > 0 { return ix - 1 }
+        return ix
+    }
+    if dir == 3u64 {
+        if c + 1 < cols && ix + 1 < count { return ix + 1 }
+        return ix
+    }
+    ix
+}
+
+/// Run one built-in command id against the state. Returns true when the
+/// command is known (the app layer loads the active tab when needed).
+pub fn dispatch_command(mut s: State, cmd: str) -> bool {
+    match cmd {
+        "new-tab" => { s.add_tab("https://example.com", "Personal") }
+        "close-tab" => { s.close_tab(s.active_tab) }
+        "next-tab" => { s.step_tab(1) }
+        "prev-tab" => { s.step_tab(-1) }
+        "toggle-compact" => { s.toggle_compact() }
+        "toggle-essential" => { s.toggle_essential(s.active_tab) }
+        "toggle-hibernate" => { s.toggle_hibernate(s.active_tab) }
+        "hibernate-others" => { s.hibernate_others(s.active_tab) }
+        "split-toggle" => { s.split_toggle_active() }
+        "unsplit-all" => { s.unsplit_all() }
+        "layout-horizontal" => { s.set_split_layout(.Horizontal) }
+        "layout-vertical" => { s.set_split_layout(.Vertical) }
+        "layout-grid" => { s.set_split_layout(.Grid) }
+        "zoom-in" => { s.zoom_by(s.active_tab, 10) }
+        "zoom-out" => { s.zoom_by(s.active_tab, -10) }
+        "glance-close" => { s.glance_close() }
+        "dashboard" => { s.panel_view = 1 }
+        "notes" => { s.panel_view = 2 }
+        "mail" => { s.panel_view = 3 }
+        "calendar" => { s.panel_view = 4 }
+        "feed" => { s.panel_view = 5 }
+        "history" => { s.panel_view = 6 }
+        "bookmarks" => { s.panel_view = 7 }
+        "save-session" => { s.save_session("Session") }
+        "back" | "forward" | "reload" | "home" | "quit" => {}
+        _ => return false
+    }
+    true
+}
+
+pub fn State.save_chain(mut s: State, name: str, commands: Vec<str>) {
+    var stored: Vec<str> = []
+    for c in commands { stored.push(base.own(c)) }
+    for i in 0..s.chains.len() {
+        if s.chains[i].name == name {
+            s.chains[i].commands = stored
+            return
+        }
+    }
+    s.chains.push(Chain { name: base.own(name), commands: stored })
+}
+
+/// Run a Command Chain: a saved sequence of command ids in order.
+pub fn run_chain(mut s: State, chain: Vec<str>) -> u64 {
+    var done: u64 = 0
+    for c in chain {
+        if dispatch_command(mut s, c) { done += 1 }
+    }
+    done
+}
+
+pub fn State.run_chain_named(mut s: State, name: str) -> u64 {
+    var cmds: Vec<str> = []
+    for i in 0..s.chains.len() {
+        if s.chains[i].name == name { cmds = s.chains[i].commands.clone() }
+    }
+    if cmds.is_empty() { return 0 }
+    run_chain(mut s, cmds)
+}

@@ -1,0 +1,280 @@
+/// Turn CSS font descriptors into the face declarations used by layout. Read tokens,
+/// not substrings: comments, escaped names and quoted data URLs may contain delimiters.
+namespace web
+
+@derive(Copy, Eq, Show)
+pub enum FontDisplay { Auto, Block, Swap, Fallback, Optional }
+
+pub struct FaceRule {
+    pub face: fonts.WebFace
+    pub display: FontDisplay = .Auto
+    pub sources: Vec<FontSource> = []
+    pub media: Vec<str> = []
+    pub declared: bool = false
+    /// Its place in `Host.font.wants` once declared, and its descriptors as written, for `document.fonts`.
+    pub want: u32 = NO_SLOT
+    pub written: Vec<(str, str)> = []
+}
+
+priv fn may_have_font_face(text: str) -> bool {
+    let b: [u8] = text
+    let n = b.len()
+    let i: u64 = 0
+    while i < n {
+        if b[i] != '@' { i += 1; continue }
+        i += 1
+        // Match `@font-face` ASCII case-insensitively, or any backslash-escaped at-keyword.
+        if i + 9 <= n {
+            let pat: [u8; 9] = b"font-face"
+            let ok = true
+            for k in 0..9u64 {
+                let c = b[i + k]
+                let lc = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+                if lc != pat[k] { ok = false; break }
+            }
+            if ok { return true }
+        }
+        let j = i
+        while j < n {
+            let c = b[j]
+            if c == '\\' { return true }
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128 {
+                j += 1
+            } else { break }
+        }
+        i = j
+    }
+    false
+}
+
+priv fn face_rules(text: str, url: str) -> Vec<FaceRule> {
+    let rules: Vec<FaceRule> = []
+    if !may_have_font_face(text) { return rules }
+    let s = css.tokenize(text)
+    scan_faces(s, 0, s.toks.len().to_u32() - 1, url, [], 0, mut rules)
+    rules
+}
+
+priv fn unspace(s: css.Src, at: u32, end: u32) -> u32 {
+    let i = at
+    while i < end && s.toks[i].kind is .Ws { i += 1 }
+    i
+}
+
+priv fn scan_faces(s: css.Src, from: u32, end: u32, url: str, media: Vec<str>, depth: u32, mut out: Vec<FaceRule>) {
+    if depth > 16 { return }
+    let i = from
+    while i < end {
+        if !(s.toks[i].kind is .At) {
+            i = css.skip_one(s, i, end)
+            continue
+        }
+        let name = lower(css.tok_text(s, i))
+        i += 1
+        let a = i
+        while i < end && !(s.toks[i].kind is .LBrace | .Semi) { i = css.skip_one(s, i, end) }
+        if i >= end { return }
+        let next = css.skip_one(s, i, end)
+        if s.toks[i].kind is .LBrace {
+            let z = if s.toks[next - 1].kind is .RBrace { next - 1 } else { next }
+            if name == "font-face" && unspace(s, a, i) == i {
+                let rule = descriptors(s, i + 1, z, url)
+                if !rule.face.family.is_empty() && !rule.sources.is_empty() {
+                    rule.media = media.clone()
+                    out.push(move rule)
+                }
+            } else if name == "media" || name == "layer" {
+                let conditions = media.clone()
+                if name == "media" { conditions.push(base.own(s.text[s.toks[a].ufrom_start()..s.toks[i].ufrom_start()])) }
+                scan_faces(s, i + 1, z, url, conditions, depth + 1, mut out)
+            }
+        }
+        i = next
+    }
+}
+
+priv fn family_name(s: css.Src, from: u32, end: u32) -> str {
+    let parts: Vec<str> = []
+    for i in from..end {
+        if s.toks[i].kind is .Str | .Ident { parts.push(css.tok_text(s, i)) }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn supported_font_format(s: css.Src, from: u32, end: u32) -> bool {
+    let i = unspace(s, from, end)
+    if i < end && s.toks[i].kind is .Func && lower(css.tok_text(s, i)) == "format" {
+        let arg = unspace(s, i + 1, end)
+        if arg >= end || !(s.toks[arg].kind is .Str | .Ident) { return false }
+        let close = unspace(s, arg + 1, end)
+        if close < end && !(s.toks[close].kind is .RPar) { return false }
+        match lower(css.tok_text(s, arg)) {
+            "truetype" | "opentype" | "collection" | "woff" | "woff2" => {}
+            "truetype-variations" | "opentype-variations" | "woff-variations" | "woff2-variations" if s.toks[arg].kind is .Str => {}
+            _ => return false
+        }
+        if close == end { return s.toks[close].kind is .Eof }
+        i = unspace(s, close + 1, end)
+    }
+    if i < end && s.toks[i].kind is .Func && lower(css.tok_text(s, i)) == "tech" {
+        i = unspace(s, css.skip_one(s, i, end), end)
+    }
+    i == end
+}
+
+priv fn font_sources(s: css.Src, from: u32, end: u32, url: str) -> Vec<FontSource> {
+    let out: Vec<FontSource> = []
+    let at = from
+    while at < end {
+        let i = unspace(s, at, end)
+        while at < end && !(s.toks[at].kind is .Comma) { at = css.skip_one(s, at, end) }
+        let stop = at
+        at += 1
+        if i >= stop { continue }
+        let next = css.skip_one(s, i, stop)
+        let path: str = ""
+        if s.toks[i].kind is .Url {
+            path = css.tok_text(s, i)
+        } else if s.toks[i].kind is .Func {
+            let name = lower(css.tok_text(s, i))
+            if name == "local" && unspace(s, next, stop) == stop {
+                let close = unspace(s, i + 1, next)
+                if close < next && s.toks[close].kind is .Str {
+                    close = unspace(s, close + 1, next)
+                } else {
+                    while close < next && s.toks[close].kind is .Ident { close = unspace(s, close + 1, next) }
+                }
+                if !(s.toks[close].kind is .RPar | .Eof) { continue }
+                let local = family_name(s, i + 1, close)
+                if !local.is_empty() { out.push(FontSource { local, url: "" }) }
+            } else if name == "url" {
+                let k = unspace(s, i + 1, next)
+                if k < next && s.toks[k].kind is .Str { path = css.tok_text(s, k) }
+            }
+        }
+        if !path.is_empty() && supported_font_format(s, next, stop) {
+            if (try std.url.resolve(url, path)) is .Ok(u) { out.push(FontSource { local: "", url: u.text.clone() }) }
+        }
+    }
+    out
+}
+
+priv fn descriptors(s: css.Src, from: u32, end: u32, url: str) -> FaceRule {
+    let r = FaceRule { face: fonts.WebFace { family: "", weight_auto: true, stretch_auto: true } }
+    let i = from
+    while i < end {
+        let first = unspace(s, i, end)
+        while i < end && !(s.toks[i].kind is .Semi) { i = css.skip_one(s, i, end) }
+        let z = i
+        i += 1
+        if first >= z || !(s.toks[first].kind is .Ident) { continue }
+        let colon = unspace(s, first + 1, z)
+        if colon >= z || !(s.toks[colon].kind is .Colon) { continue }
+        let a = unspace(s, colon + 1, z)
+        if a >= z { continue }
+        r.written.push((lower(css.tok_text(s, first)), s.text[s.toks[a].ufrom_start()..s.toks[z].ufrom_start()].trim()))
+        let t = s.toks[a]
+        let n = t.num.to_f32()
+        let b = unspace(s, a + 1, z)
+        let m = if b < z && s.toks[b].kind == t.kind { s.toks[b].num.to_f32() } else { n }
+        match lower(css.tok_text(s, first)) {
+            "font-family" => r.face.family = family_name(s, a, z)
+            "src" => {
+                let sources = font_sources(s, a, z, url)
+                if !sources.is_empty() { r.sources = move sources }
+            }
+            "font-display" => r.display = match lower(css.tok_text(s, a)) {
+                "swap" => .Swap, "block" => .Block, "optional" => .Optional, "fallback" => .Fallback, _ => .Auto
+            }
+            "font-weight" => {
+                r.face.weight_auto = lower(css.tok_text(s, a)) == "auto"
+                if t.kind is .Num && n >= 1.0 && n <= 1000.0 && m >= 1.0 && m <= 1000.0 {
+                    r.face.weight_min = std.f32.min(n, m)
+                    r.face.weight_max = std.f32.max(n, m)
+                } else if lower(css.tok_text(s, a)) == "bold" {
+                    r.face.weight_min = 700.0
+                    r.face.weight_max = 700.0
+                }
+            }
+            "font-style" => r.face.slant = match lower(css.tok_text(s, a)) {
+                "italic" => .Italic, "oblique" => .Oblique, _ => .Normal
+            }
+            "font-stretch" | "font-width" => {
+                r.face.stretch_auto = lower(css.tok_text(s, a)) == "auto"
+                let one = if t.kind is .Pct { n } else { stretch_word(lower(css.tok_text(s, a))) }
+                let two = if b >= z { one } else if s.toks[b].kind is .Pct { s.toks[b].num.to_f32() } else { stretch_word(lower(css.tok_text(s, b))) }
+                if one > 0.0 && two > 0.0 {
+                    r.face.stretch_min = std.f32.min(one, two)
+                    r.face.stretch_max = std.f32.max(one, two)
+                }
+            }
+            "ascent-override" if t.kind is .Pct => r.face.ascent_override = n / 100.0
+            "descent-override" if t.kind is .Pct => r.face.descent_override = n / 100.0
+            "line-gap-override" if t.kind is .Pct => r.face.gap_override = n / 100.0
+            "size-adjust" if t.kind is .Pct => r.face.size_adjust = n / 100.0
+            "unicode-range" => r.face.ranges = unicode_ranges(s.text[t.ufrom_start()..s.toks[z].ufrom_start()])
+            _ => {}
+        }
+    }
+    r
+}
+
+/// Percent for a width keyword, 0 for anything else.
+priv fn stretch_word(w: str) -> f32 {
+    match w {
+        "ultra-condensed" => 50.0, "extra-condensed" => 62.5, "condensed" => 75.0, "semi-condensed" => 87.5
+        "normal" => 100.0, "semi-expanded" => 112.5, "expanded" => 125.0, "extra-expanded" => 150.0, "ultra-expanded" => 200.0
+        _ => 0.0
+    }
+}
+
+priv fn unicode_ranges(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for part in text.split(",") {
+        let s = lower(part.trim_view())
+        if !s.starts_with("u+") { continue }
+        let range = base.own(s[2..]).split("-")
+        if range.len() > 2 { continue }
+        let hi = if range.len() == 2 { range[1].clone() } else { range[0].replace("?", "f") }
+        let .Some(a) = hex_point(range[0].replace("?", "0")) else { continue }
+        let .Some(b) = hex_point(hi) else { continue }
+        if a <= b && a <= 0x10ffff {
+            out.push(a)
+            out.push(std.num.min(b, 0x10ffff))
+        }
+    }
+    out
+}
+
+priv fn hex_point(s: str) -> Option<u32> {
+    if s.len() > 6 || s.is_empty() { return .None }
+    let x: u32 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        x *= 16
+        if c >= '0' && c <= '9' { x += (c - '0').to_u32() }
+        else if c >= 'a' && c <= 'f' { x += (c - 'a').to_u32() + 10 }
+        else { return .None }
+    }
+    .Some(x)
+}
+
+/// Register only after the system index is ready: building the index replaces the database.
+priv fn register_faces(mut h: Host) {
+    for k in 0..h.view.sheets.len() {
+        if h.view.sheets[k].dead || h.view.sheets[k].disabled || !media_ok(h, h.view.sheets[k].media) { continue }
+        for i in 0..h.view.sheets[k].faces.len() {
+            if h.view.sheets[k].faces[i].declared { continue }
+            let applies = true
+            for condition in h.view.sheets[k].faces[i].media {
+                if !media_ok(h, condition) { applies = false }
+            }
+            if !applies { continue }
+            h.view.sheets[k].faces[i].declared = true
+            let id = h.db.declare_web(h.view.sheets[k].faces[i].face.clone())
+            let sources = std.mem.take(mut h.view.sheets[k].faces[i].sources)
+            h.view.sheets[k].faces[i].want = h.font.wants.len().to_u32()
+            h.font.wants.push(FontWant { id, sources, at: 0, doc: h.at, display: h.view.sheets[k].faces[i].display })
+        }
+    }
+}

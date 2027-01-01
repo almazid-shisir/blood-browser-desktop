@@ -1,0 +1,29 @@
+.blood/
+/target/
+/out/
+*.o
+node_modules/
+/third_party/checkouts/
+__pycache__/
+
+# Local recorded pages must never be committed.
+prod-pages/
+prod-work/
+
+# The token for docker compose.
+.env
+
+# Local color-animation benchmark artifacts
+bench/color-animation/baseline.json
+bench/color-animation/sample-*.png
+bench/color-animation/node_modules/
+
+bench/color-animation/react-bundle.js
+
+# Desktop build outputs and local profile state
+/blood-browser
+/blood-browser-desktop
+/blood-browser-desktop.exe
+/page.png
+/page.pdf
+/.blood-browser-desktop/

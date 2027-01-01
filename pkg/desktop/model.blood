@@ -1,0 +1,202 @@
+/// The desktop browser's own data: tabs, workspaces, stacks, split panes, glance,
+/// panels and the built-in apps (notes, mail, calendar, feed). Pure data plus
+/// constructors; behaviour lives in `features.blood`, persistence in `store.blood`.
+namespace desktop
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum SplitLayout { Single, Horizontal, Vertical, Grid }
+
+@derive(std.Json)
+pub struct Workspace {
+    pub id: u64
+    pub name: str = "Default"
+    pub icon: str = "●"
+    pub container: str = "Personal"
+}
+
+@derive(std.Json)
+pub struct TabStack {
+    pub id: u64
+    pub name: str = "Stack"
+    pub collapsed: bool = false
+}
+
+@derive(std.Json)
+pub struct Tab {
+    pub id: u64
+    pub workspace: u64 = 1
+    pub title: str = "New Tab"
+    pub url: str = ""
+    pub container: str = "Personal"
+    pub stack: u64 = 0
+    pub essential: bool = false
+    pub hibernated: bool = false
+    pub zoom: u64 = 100
+    pub back: Vec<str> = []
+    pub fwd: Vec<str> = []
+    pub content: str = ""
+    pub failed: bool = false
+}
+
+@derive(std.Json)
+pub struct WebPanel {
+    pub id: u64
+    pub name: str = ""
+    pub url: str = ""
+}
+
+@derive(std.Json)
+pub struct Note {
+    pub id: u64
+    pub text: str = ""
+}
+
+@derive(std.Json)
+pub struct Bookmark {
+    pub id: u64
+    pub title: str = ""
+    pub url: str = ""
+}
+
+@derive(std.Json)
+pub struct HistoryEntry {
+    pub url: str = ""
+    pub title: str = ""
+}
+
+@derive(std.Json)
+pub struct FeedSub {
+    pub url: str = ""
+    pub title: str = ""
+}
+
+@derive(std.Json)
+pub struct FeedItem {
+    pub title: str = ""
+    pub url: str = ""
+    pub feed: str = ""
+}
+
+@derive(std.Json)
+pub struct CalEvent {
+    pub id: u64
+    pub title: str = ""
+    pub day: str = ""
+    pub time: str = ""
+}
+
+@derive(std.Json)
+pub struct MailMsg {
+    pub id: u64
+    pub from: str = ""
+    pub to: str = ""
+    pub subject: str = ""
+    pub body: str = ""
+    pub read: bool = true
+    pub outbox: bool = false
+}
+
+@derive(std.Json)
+pub struct TabRef {
+    pub url: str = ""
+    pub title: str = ""
+    pub workspace: u64 = 1
+    pub container: str = "Personal"
+}
+
+@derive(std.Json)
+pub struct Chain {
+    pub name: str = ""
+    pub commands: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct Session {
+    pub name: str = ""
+    pub tabs: Vec<TabRef> = []
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub compact: bool = false
+    pub sidebar_right: bool = false
+    pub toolbar_mode: u64 = 0
+    pub dark: bool = true
+    pub accent: u64 = 0
+    pub adblock: bool = true
+    pub glance_trigger: u64 = 0
+    pub show_panels: bool = true
+    pub visible_tools: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct State {
+    pub version: u64 = 1
+    pub next_id: u64 = 10
+    pub profile: str = "Default"
+    pub workspaces: Vec<Workspace> = []
+    pub active_workspace: u64 = 1
+    pub tabs: Vec<Tab> = []
+    pub active_tab: u64 = 0
+    pub stacks: Vec<TabStack> = []
+    pub split: Vec<u64> = []
+    pub split_layout: SplitLayout = .Single
+    pub glance_open: bool = false
+    pub glance_url: str = ""
+    pub glance_title: str = ""
+    pub panels: Vec<WebPanel> = []
+    pub active_panel: u64 = 0
+    pub notes: Vec<Note> = []
+    pub bookmarks: Vec<Bookmark> = []
+    pub history: Vec<HistoryEntry> = []
+    pub feeds: Vec<FeedSub> = []
+    pub feed_items: Vec<FeedItem> = []
+    pub events: Vec<CalEvent> = []
+    pub mail: Vec<MailMsg> = []
+    pub sessions: Vec<Session> = []
+    pub chains: Vec<Chain> = []
+    pub settings: Settings = Settings {}
+    pub panel_view: u64 = 0
+    pub status: str = ""
+    pub glance_content: str = ""
+    pub draft_a: str = ""
+    pub draft_b: str = ""
+    pub draft_c: str = ""
+    pub draft_d: str = ""
+}
+
+/// A fresh state: one workspace, one home tab, default toolbar tools.
+pub fn State.new(profile: str) -> State {
+    let tools: Vec<str> = ["back", "forward", "reload", "home", "bookmark", "split", "glance", "compact", "panels", "dashboard"]
+    let home = Tab {
+        id: 1
+        workspace: 1
+        title: "Home"
+        url: "https://example.com"
+        content: "# Blood Browser\n\nWelcome. Type an address in the bar and press Enter.\n\n- Tabs live in the sidebar (Zen/Vivaldi style).\n- Workspaces keep projects apart.\n- Split View, Glance, Stacks, Web Panels, Notes, Mail, Calendar and Feeds are built in.\n- Pages are loaded by the bundled Blood engine (JavaScript runs server-side in the engine process)."
+    }
+    State {
+        profile: base.own(profile)
+        workspaces: [Workspace { id: 1, name: "Default", icon: "●", container: "Personal" }]
+        active_workspace: 1
+        tabs: [home]
+        active_tab: 1
+        settings: Settings { visible_tools: tools }
+    }
+}
+
+/// One line of Quick Commands search. `kind` is tab/bookmark/history/command/feed.
+@derive(Eq, Show)
+pub struct QuickHit {
+    pub kind: u64 = 0
+    pub rank: u64 = 0
+    pub id: u64 = 0
+    pub url: str = ""
+    pub label: str = ""
+}
+
+pub const HIT_TAB: u64 = 0
+pub const HIT_BOOKMARK: u64 = 1
+pub const HIT_HISTORY: u64 = 2
+pub const HIT_COMMAND: u64 = 3
+pub const HIT_FEED: u64 = 4

@@ -1,0 +1,210 @@
+/// Screenshot encoders take ownership so alpha conversion never needs a second bitmap.
+namespace paint
+
+pub fn png_encode(move b: raster.Bitmap) -> Vec<u8> fails { image.Error } {
+    png_balanced(move b)?
+}
+
+/// PNG for delivery: skip alpha only when every pixel is opaque and
+/// compress Up residuals with the standard library's level-1 encoder.
+pub fn png_balanced(move b:raster.Bitmap) -> Vec<u8> fails { image.Error } {
+    let n = b.w.to_u64()*b.h.to_u64()
+    if n == 0 || n > MAX_PIXELS || n*4 != b.px.len() { fail .Malformed }
+    let opaque = all_opaque(b.px)
+    if !opaque { unpremultiply(mut b.px) }
+    screenshot_png(move b,opaque)
+}
+
+/// JPEG has no alpha: composite transparent areas over white, as for a printed page.
+pub fn jpeg_encode(move b: raster.Bitmap, quality: u32) -> Vec<u8> fails { image.Error } {
+    let i: u64 = 0
+    let n = b.px.len()
+    while i + 4 <= n {
+        if i + 32 <= n && (std.simd.u8x32.load(b.px, i) == 255u8).bitmask() & 0x88888888 == 0x88888888 {
+            i += 32
+            continue
+        }
+        let a = 255 - b.px[i+3].to_u32()
+        if a != 0 {
+            for j in 0u64..3 { b.px[i+j] = min_u32(b.px[i+j].to_u32() + a, 255).to_u8() }
+            b.px[i+3] = 255
+        }
+        i += 4
+    }
+    image.jpeg_encode(image.Image { w: b.w, h: b.h, pixels: move b.px }, min_u32(quality,100))?
+}
+
+/// Pages have many identical scanlines. Up turns those into runs of zeroes,
+/// and is cheap to apply to the rest. No RGB repack or per-row filter search.
+@overflow(wrap)
+priv fn up_rows(b: raster.Bitmap) -> Vec<u8> {
+    let stride = b.w.to_u64()*4
+    let out = Vec.zeroed_u8((stride+1)*b.h.to_u64())
+    let src = b.px.view_of()
+    let dst = out.view_of_mut()
+    if b.h > 0 {
+        let _ = std.slice.copy_from(mut dst[1..1+stride], src[0..stride])
+    }
+    for y in 1..b.h.to_u64() {
+        let start = y*stride
+        let at = start+y+1
+        dst[at-1] = 2
+        if std.bytes.eq(src[start..start+stride], src[start-stride..start]) { continue }
+        let i: u64 = 0
+        while i+32 <= stride {
+            let row = std.simd.u8x32.load(src,start+i)
+            let prev = std.simd.u8x32.load(src,start-stride+i)
+            std.simd.u8x32.store(std.simd.u8x32.wrapping_sub(row,prev),mut dst,at+i)
+            i += 32
+        }
+        while i < stride { dst[at+i] = src[start+i]-src[start-stride+i]; i += 1 }
+    }
+    out
+}
+
+@inline
+priv fn push_u32_be_vec(mut out: Vec<u8>, v: u32) {
+    out.push((v >> 24).to_u8())
+    out.push((v >> 16).to_u8())
+    out.push((v >> 8).to_u8())
+    out.push(v.to_u8())
+}
+
+priv fn all_opaque(src:[u8]) -> bool {
+    let i:u64 = 0
+    while i + 32 <= src.len() {
+        if (std.simd.u8x32.load(src,i) == 255u8).bitmask() & 0x88888888 != 0x88888888 { return false }
+        i += 32
+    }
+    while i < src.len() { if src[i+3] != 255 { return false }; i += 4 }
+    true
+}
+
+@overflow(wrap)
+priv fn rgb_rows(b:raster.Bitmap, rows:u64) -> Vec<u8> {
+    let stride = b.w.to_u64()*4
+    let row = b.w.to_u64()*3 + 1
+    let out = Vec.zeroed_u8(row*rows)
+    let src = b.px.view_of()
+    let dst = out.view_of_mut()
+    let rgb = std.simd.u8x16.from_array([0,1,2,4,5,6,8,9,10,12,13,14,0,0,0,0])
+    for y in 0..rows {
+        let start = y*stride
+        let at = y*row+1
+        let i:u64 = 0
+        if y != 0 {
+            dst[at-1] = 2
+            // Repeated rows need only their Up tag. The zeroed residual
+            // buffer already contains the correct pixels.
+            if std.bytes.eq(src[start..start+stride],src[start-stride..start]) { continue }
+            // Four packed RGB pixels per vector. Overlapping stores
+            // stay inside this row; the scalar tail writes the last pixels.
+            while i+24 <= stride {
+                let v = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(src,start+i),std.simd.u8x16.load(src,start-stride+i))
+                std.simd.u8x16.store(std.simd.u8x16.swizzle(v,rgb),mut dst,at)
+                i += 16
+                at += 12
+            }
+        } else {
+            while i+24 <= stride {
+                let v = std.simd.u8x16.load(src,start+i)
+                std.simd.u8x16.store(std.simd.u8x16.swizzle(v,rgb),mut dst,at)
+                i += 16
+                at += 12
+            }
+        }
+        while i < stride {
+            for j in 0u64..3 {
+                let v = src[start+i+j]
+                dst[at+j] = if y == 0 { v } else { v - src[start-stride+i+j] }
+            }
+            at += 3
+            i += 4
+        }
+    }
+    out
+}
+
+/// The packed rows gain w-1 bytes per scanline over RGBA. Beginning at
+/// scanline six, y*(3w+1)+1 <= (y-1)*4w for w >= 4. Thus the destination
+/// trails even the preceding source row. Each vector reads sixteen bytes
+/// before storing sixteen and advances the destination by only twelve.
+/// Keep just the first six filtered rows aside until they fit.
+@overflow(wrap)
+priv fn pack_rgb(move b:raster.Bitmap) -> Vec<u8> {
+    let h = b.h.to_u64()
+    let w = b.w.to_u64()
+    if h <= 6 || w < 4 { return rgb_rows(b,h) }
+    let stride = w*4
+    let row = w*3+1
+    let prefix = rgb_rows(b,6)
+    let out = move b.px
+    let data = out.view_of_mut()
+    let _ = std.slice.copy_from(mut data[..6*row], prefix)
+    let rgb = std.simd.u8x16.from_array([0,1,2,4,5,6,8,9,10,12,13,14,0,0,0,0])
+    for y in 6u64..h {
+        let start = y*stride
+        let at = y*row
+        data[at] = 2
+        at += 1
+        let i:u64 = 0
+        while i+40 <= stride {
+            let v0 = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i),std.simd.u8x16.load(data,start-stride+i))
+            let v1 = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i+16),std.simd.u8x16.load(data,start-stride+i+16))
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(v0,rgb),mut data,at)
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(v1,rgb),mut data,at+12)
+            i += 32
+            at += 24
+        }
+        while i+24 <= stride {
+            let v = std.simd.u8x16.wrapping_sub(std.simd.u8x16.load(data,start+i),std.simd.u8x16.load(data,start-stride+i))
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(v,rgb),mut data,at)
+            i += 16
+            at += 12
+        }
+        while i < stride {
+            for j in 0u64..3 {
+                data[at+j] = data[start+i+j] - data[start-stride+i+j]
+            }
+            at += 3
+            i += 4
+        }
+    }
+    out.truncate(row*h)
+    out
+}
+
+priv const IEND_CHUNK: [u8; 12] = [0, 0, 0, 0, 73, 69, 78, 68, 0xae, 0x42, 0x60, 0x82]
+
+priv fn screenshot_png(move b:raster.Bitmap,opaque:bool) -> Vec<u8> {
+    let w = b.w
+    let h = b.h
+    let raw = if opaque { pack_rgb(move b) } else { up_rows(b) }
+    let out: Vec<u8> = Vec.with_capacity(raw.len() / 8 + 128)
+    // PNG signature (8 bytes) + IHDR length=13 (4 bytes) + "IHDR" (4 bytes)
+    let head: [u8; 16] = [0x89, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]
+    for byte in head { out.push(byte) }
+    push_u32_be_vec(mut out, w)
+    push_u32_be_vec(mut out, h)
+    out.push(8)
+    out.push(if opaque { 2 } else { 6 })
+    out.push(0); out.push(0); out.push(0)
+    let ihdr_crc = std.hash.crc32(out.view_of()[12..29])
+    push_u32_be_vec(mut out, ihdr_crc)
+    // IDAT placeholder length (at offset 33) + "IDAT" (at offset 37)
+    let idat_len_at = out.len()
+    push_u32_be_vec(mut out, 0)
+    let idat_tag_at = out.len()
+    out.push(73); out.push(68); out.push(65); out.push(84)
+    let idat_data_at = out.len()
+    let _ = std.compress.deflate.deflate_zlib_level_into(raw, 1, mut out)
+    let idat_len = (out.len() - idat_data_at).to_u32()
+    out[idat_len_at] = (idat_len >> 24).to_u8()
+    out[idat_len_at + 1] = (idat_len >> 16).to_u8()
+    out[idat_len_at + 2] = (idat_len >> 8).to_u8()
+    out[idat_len_at + 3] = idat_len.to_u8()
+    let idat_crc = std.hash.crc32(out.view_of()[idat_tag_at..])
+    push_u32_be_vec(mut out, idat_crc)
+    for byte in IEND_CHUNK { out.push(byte) }
+    out
+}

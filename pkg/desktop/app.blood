@@ -1,0 +1,638 @@
+/// Blood Browser Desktop window: Zen-style sidebar tabs + workspaces, Vivaldi-style
+/// panels/views/toolbars, split panes and glance, over the Blood engine.
+/// Pages load synchronously through the engine subprocess (see `engine.blood`).
+namespace desktop
+
+pub enum Msg {
+    AddressTyped { text: str }
+    QuickTyped { text: str }
+    DraftB { text: str }
+    DraftC { text: str }
+    DraftD { text: str }
+    Go
+    Back
+    Forward
+    Reload
+    Home
+    NewTab
+    CloseTab { id: u64 }
+    Activate { id: u64 }
+    SwitchWs { id: u64 }
+    AddWs
+    ToggleEssential
+    ToggleHibernate
+    HibernateOthers
+    SplitToggle
+    UnsplitAll
+    Layout { n: u64 }
+    StackActive
+    ToggleStack { id: u64 }
+    GlanceOpenActive
+    GlanceClose
+    GlanceExpand
+    GlanceSplit
+    ToggleCompact
+    CycleToolbar
+    TogglePanels
+    SetView { n: u64 }
+    BookmarkToggle
+    Screenshot
+    Pdf
+    SaveSession
+    RestoreSession { name: str }
+    PerWorkspace { id: u64 }
+    PanelOpen { id: u64 }
+    PanelAdd
+    PanelRemove { id: u64 }
+    NoteAdd
+    NoteDel { id: u64 }
+    EventAdd
+    EventDel { id: u64 }
+    MailCompose
+    MailRead { id: u64 }
+    FeedAdd
+    FeedRefresh { url: str }
+    ClearHistory
+    GoHit { kind: u64, id: u64, url: str }
+    RunDemoChain
+    Quit
+}
+
+fn short(s: str, n: u64) -> str {
+    if s.len() <= n { return base.own(s) }
+    var end = n
+    while end > 0 {
+        let b = s.byte(end)
+        if b < 128u8 || b >= 192u8 { break }
+        end -= 1
+    }
+    "${base.own(s[0..end])}…"
+}
+
+fn tab_title(s: State, id: u64) -> str {
+    let ix = s.tab_ix(id) ?? return "?"
+    if s.tabs[ix].title.is_empty() { return base.own(s.tabs[ix].url) }
+    base.own(s.tabs[ix].title)
+}
+
+fn tab_url(s: State, id: u64) -> str {
+    let ix = s.tab_ix(id) ?? return ""
+    base.own(s.tabs[ix].url)
+}
+
+fn active_url(s: State) -> str { tab_url(s, s.active_tab) }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(8.0) }) }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods { ctrl: true }, .NewTab)
+        v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods { ctrl: true }, .CloseTab { id: s.active_tab })
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .GlanceClose)
+        if !s.settings.compact {
+            draw_toolbar(s, mut v)
+            draw_views_bar(s, mut v)
+        }
+        v.row("main", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            if !s.settings.compact && !s.settings.sidebar_right { draw_sidebar(s, mut v) }
+            draw_center(s, mut v)
+            if s.settings.show_panels && !s.settings.compact { draw_panels(s, mut v) }
+            if !s.settings.compact && s.settings.sidebar_right { draw_sidebar(s, mut v) }
+        }
+        if s.glance_open { draw_glance(s, mut v) }
+        v.text("status", short(s.status, 160), ui.StyleId.none())
+    }
+}
+
+fn draw_toolbar(s: State, mut v: ui.View<Msg>) {
+    v.row("toolbar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        if s.tool_visible("back") { v.button("back", "< Back", .Back) }
+        if s.tool_visible("forward") { v.button("forward", "Fwd >", .Forward) }
+        if s.tool_visible("reload") { v.button("reload", "Reload", .Reload) }
+        if s.tool_visible("home") { v.button("home", "Home", .Home) }
+        let addr = if s.draft_a.is_empty() { active_url(s) } else { base.own(s.draft_a) }
+        v.field("address", "Address", addr, ui.FieldSpec {}, { move t => Msg.AddressTyped { text: t } })
+        v.button("go", "Go", .Go)
+        if s.tool_visible("bookmark") { v.button("bookmark", "★ Bookmark", .BookmarkToggle) }
+        if s.tool_visible("split") { v.button("split", "Split", .SplitToggle) }
+        if s.tool_visible("glance") { v.button("glance", "Glance", .GlanceOpenActive) }
+        if s.tool_visible("compact") { v.button("compact", "Compact", .ToggleCompact) }
+    }
+    v.row("toolbar2", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        v.button("t-essential", "Essential", .ToggleEssential)
+        v.button("t-hibernate", "Hibernate", .ToggleHibernate)
+        v.button("t-hib-others", "Hibernate others", .HibernateOthers)
+        v.button("t-stack", "Stack selected", .StackActive)
+        v.button("t-screenshot", "Screenshot PNG", .Screenshot)
+        v.button("t-pdf", "Save PDF", .Pdf)
+        v.button("t-session", "Save session", .SaveSession)
+        v.button("t-toolbar", "Toolbar mode", .CycleToolbar)
+        v.text("t-mode", "mode=${s.settings.toolbar_mode} accent=${s.settings.accent}", ui.StyleId.none())
+    }
+}
+
+fn draw_views_bar(s: State, mut v: ui.View<Msg>) {
+    v.row("views", ui.Box { gap: 6.0 }) { mut v =>
+        v.button("v-page", "Page", .SetView { n: 0 })
+        if s.tool_visible("dashboard") { v.button("v-dashboard", "Dashboard", .SetView { n: 1 }) }
+        v.button("v-notes", "Notes", .SetView { n: 2 })
+        v.button("v-mail", "Mail (${s.unread_mail()})", .SetView { n: 3 })
+        v.button("v-calendar", "Calendar", .SetView { n: 4 })
+        v.button("v-feed", "Feeds", .SetView { n: 5 })
+        v.button("v-history", "History", .SetView { n: 6 })
+        v.button("v-bookmarks", "Bookmarks", .SetView { n: 7 })
+        if s.tool_visible("panels") { v.button("v-panels", "Panels", .TogglePanels) }
+        v.button("v-quit", "Quit", .Quit)
+    }
+}
+
+fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
+    v.scroll("sidebar", ui.Box { w: .Fixed(230.0), h: .Fill, gap: 4.0 }) { mut v =>
+        v.text("ws-head", "Workspaces", ui.StyleId.none())
+        for i in 0..s.workspaces.len() {
+            let w = s.workspaces[i]
+            let mark = if w.id == s.active_workspace { "▶ " } else { "  " }
+            v.button("ws${w.id}", "${mark}${w.icon} ${short(w.name, 28)}", .SwitchWs { id: w.id })
+        }
+        v.button("ws-add", "+ Workspace", .AddWs)
+        v.text("tabs-head", "Tabs", ui.StyleId.none())
+        let vis = s.visible_tabs()
+        for id in vis {
+            let ix = s.tab_ix(id) ?? continue
+            var label = ""
+            if s.tabs[ix].id == s.active_tab { label = "▶ " }
+            if s.tabs[ix].essential { label = "${label}★ " }
+            if s.tabs[ix].hibernated { label = "${label}(sleeping) " }
+            if s.tabs[ix].stack != 0 { label = "${label}[stack] " }
+            let title = tab_title(s, id)
+            v.row("tabrow${id}", ui.Box { gap: 2.0 }) { mut v =>
+                v.button("tab${id}", "${label}${short(title, 30)}", .Activate { id: id })
+                v.button("tabx${id}", "x", .CloseTab { id: id })
+            }
+        }
+        v.button("tab-new", "+ New tab (Ctrl+T)", .NewTab)
+        v.button("chain-demo", "Run demo chain", .RunDemoChain)
+        // stacks can be expanded/collapsed from here
+        for i in 0..s.stacks.len() {
+            let mark = if s.stacks[i].collapsed { "▷ " } else { "▽ " }
+            v.button("stack${s.stacks[i].id}", "${mark}${short(s.stacks[i].name, 28)}", .ToggleStack { id: s.stacks[i].id })
+        }
+        // saved sessions
+        for i in 0..s.sessions.len() {
+            v.button("sess${i}", "Session: ${short(s.sessions[i].name, 24)}", .RestoreSession { name: base.own(s.sessions[i].name) })
+        }
+        // split layout controls
+        v.text("split-head", "Split: ${s.split.len()} pane(s)", ui.StyleId.none())
+        v.row("split-btns", ui.Box { gap: 4.0 }) { mut v =>
+            v.button("lay-h", "H", .Layout { n: 1 })
+            v.button("lay-v", "V", .Layout { n: 2 })
+            v.button("lay-g", "Grid", .Layout { n: 3 })
+            v.button("lay-off", "Off", .UnsplitAll)
+        }
+    }
+}
+
+fn draw_panels(s: State, mut v: ui.View<Msg>) {
+    v.scroll("panels", ui.Box { w: .Fixed(190.0), h: .Fill, gap: 4.0 }) { mut v =>
+        v.text("panels-head", "Web Panels", ui.StyleId.none())
+        for i in 0..s.panels.len() {
+            let p = s.panels[i]
+            v.row("panelrow${p.id}", ui.Box { gap: 2.0 }) { mut v =>
+                v.button("panel${p.id}", short(p.name, 20), .PanelOpen { id: p.id })
+                v.button("panelx${p.id}", "x", .PanelRemove { id: p.id })
+            }
+        }
+        v.field("panel-url", "Panel URL", s.draft_b, ui.FieldSpec {}, { move t => Msg.DraftB { text: t } })
+        v.button("panel-add", "+ Add panel from URL field", .PanelAdd)
+        if s.active_panel != 0 {
+            let ix = s.panel_ix(s.active_panel) ?? return
+            v.text("panel-active", "Open: ${short(s.panels[ix].url, 60)}", ui.StyleId.none())
+            v.button("panel-newtab", "Open panel in tab", .PerWorkspace { id: s.active_panel })
+        }
+    }
+}
+
+fn draw_center(s: State, mut v: ui.View<Msg>) {
+    v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        if s.panel_view == 0 {
+            // quick commands field (Vivaldi) + results
+            v.field("quick", "Quick Commands", s.draft_c, ui.FieldSpec {}, { move t => Msg.QuickTyped { text: t } })
+            if !s.draft_c.is_empty() {
+                let hits = quick_search(s, s.draft_c)
+                var shown: u64 = 0
+                for h in hits {
+                    if shown >= 8 { break }
+                    shown += 1
+                    v.button("hit${shown}-${h.kind}-${h.id}", "[${h.kind}] ${short(h.label, 70)}", .GoHit { kind: h.kind, id: h.id, url: base.own(h.url) })
+                }
+            }
+            draw_panes(s, mut v)
+        } else {
+            draw_app_view(s, mut v)
+        }
+    }
+}
+
+fn pane_header(s: State, id: u64) -> str {
+    let ix = s.tab_ix(id) ?? return "?"
+    let mark = if s.tabs[ix].id == s.active_tab { "▶ " } else { "" }
+    let sleep = if s.tabs[ix].hibernated { " (sleeping)" } else { "" }
+    "${mark}${short(tab_title(s, id), 44)}${sleep} · ${s.tabs[ix].zoom}% · ${s.tabs[ix].container}"
+}
+
+fn draw_pane(s: State, id: u64, mut v: ui.View<Msg>) {
+    let ix = s.tab_ix(id) ?? return
+    v.col("pane${id}", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        v.row("panehead${id}", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("panetitle${id}", pane_header(s, id), ui.StyleId.none())
+            if s.tabs[ix].id != s.active_tab { v.button("paneact${id}", "Activate", .Activate { id: id }) }
+            if s.tabs[ix].hibernated { v.button("panewake${id}", "Wake", .Activate { id: id }) }
+        }
+        v.scroll("panecontent${id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.tabs[ix].hibernated {
+                v.text("panetext${id}", "Tab hibernated. Activate it to load again.", ui.StyleId.none())
+            } else if s.tabs[ix].content.is_empty() {
+                v.text("panetext${id}", "Not loaded yet. Press Reload or Go.", ui.StyleId.none())
+            } else {
+                v.text("panetext${id}", s.tabs[ix].content, ui.StyleId.none())
+            }
+        }
+    }
+}
+
+fn draw_panes(s: State, mut v: ui.View<Msg>) {
+    if s.split.len() < 2 || s.split_layout is .Single {
+        draw_pane(s, s.active_tab, mut v)
+        return
+    }
+    if s.split_layout is .Horizontal {
+        v.row("splitrow", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            for id in s.split { draw_pane(s, id, mut v) }
+        }
+        return
+    }
+    if s.split_layout is .Grid {
+        v.col("splitgrid", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            var ix: u64 = 0
+            while ix < s.split.len() {
+                v.row("splitgrow${ix}", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    draw_pane(s, s.split[ix], mut v)
+                    if ix + 1 < s.split.len() { draw_pane(s, s.split[ix + 1], mut v) }
+                }
+                ix += 2
+            }
+        }
+        return
+    }
+    v.col("splitcol", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        for id in s.split { draw_pane(s, id, mut v) }
+    }
+}
+
+fn draw_glance(s: State, mut v: ui.View<Msg>) {
+    v.col("glance", ui.Box { h: .Fixed(220.0), gap: 4.0, style: v.style(ui.Style { pad: ui.Insets.all(6.0) }) }) { mut v =>
+        v.row("glancebar", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("glancetitle", "Glance: ${short(s.glance_title, 60)}", ui.StyleId.none())
+            v.button("glance-expand", "Expand to tab", .GlanceExpand)
+            v.button("glance-split", "Split", .GlanceSplit)
+            v.button("glance-close", "Close (Esc)", .GlanceClose)
+        }
+        v.scroll("glancebody", ui.Box { h: .Fill }) { mut v =>
+            v.text("glancetext", s.glance_content, ui.StyleId.none())
+        }
+    }
+}
+
+fn draw_app_view(s: State, mut v: ui.View<Msg>) {
+    v.scroll("appview", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        match s.panel_view {
+            1 => {
+                v.text("dash-title", "Dashboard", ui.StyleId.none())
+                v.text("dash-counts", "Tabs ${s.tabs.len()} · Workspaces ${s.workspaces.len()} · Notes ${s.notes.len()} · Unread mail ${s.unread_mail()} · Events ${s.events.len()} · Feeds ${s.feeds.len()} · Bookmarks ${s.bookmarks.len()}", ui.StyleId.none())
+                v.text("dash-note", "Mail, calendar, notes, tasks and feeds live here (Vivaldi Dashboard). Use the buttons above to open each.", ui.StyleId.none())
+            }
+            2 => {
+                v.text("notes-title", "Notes", ui.StyleId.none())
+                for i in 0..s.notes.len() {
+                    // copying the id out first keeps the borrow simple
+                    let nid = s.notes[i].id
+                    let txt = base.own(s.notes[i].text)
+                    v.row("note${nid}", ui.Box { gap: 4.0 }) { mut v =>
+                        v.text("notetext${nid}", short(txt, 90), ui.StyleId.none())
+                        v.button("notedel${nid}", "delete", .NoteDel { id: nid })
+                    }
+                }
+                v.field("note-text", "Note", s.draft_b, ui.FieldSpec {}, { move t => Msg.DraftB { text: t } })
+                v.button("note-add", "Add note", .NoteAdd)
+            }
+            3 => {
+                v.text("mail-title", "Mail (local store, outbox)", ui.StyleId.none())
+                for i in 0..s.mail.len() {
+                    let mid = s.mail[i].id
+                    let subj = base.own(s.mail[i].subject)
+                    let rd = if s.mail[i].read { "read" } else { "UNREAD" }
+                    v.row("mail${mid}", ui.Box { gap: 4.0 }) { mut v =>
+                        v.text("mailtext${mid}", "${rd}: ${short(subj, 60)}", ui.StyleId.none())
+                        v.button("mailread${mid}", "mark read", .MailRead { id: mid })
+                    }
+                }
+                v.field("mail-to", "To", s.draft_b, ui.FieldSpec {}, { move t => Msg.DraftB { text: t } })
+                v.field("mail-subject", "Subject", s.draft_c, ui.FieldSpec {}, { move t => Msg.DraftC { text: t } })
+                v.field("mail-body", "Body", s.draft_d, ui.FieldSpec {}, { move t => Msg.DraftD { text: t } })
+                v.button("mail-send", "Compose to outbox", .MailCompose)
+            }
+            4 => {
+                v.text("cal-title", "Calendar", ui.StyleId.none())
+                for i in 0..s.events.len() {
+                    let eid = s.events[i].id
+                    let title = base.own(s.events[i].title)
+                    let day = base.own(s.events[i].day)
+                    let time = base.own(s.events[i].time)
+                    v.row("event${eid}", ui.Box { gap: 4.0 }) { mut v =>
+                        v.text("eventtext${eid}", "${day} ${time} ${short(title, 60)}", ui.StyleId.none())
+                        v.button("eventdel${eid}", "delete", .EventDel { id: eid })
+                    }
+                }
+                v.field("event-title", "Event", s.draft_b, ui.FieldSpec {}, { move t => Msg.DraftB { text: t } })
+                v.field("event-day", "Day YYYY-MM-DD", s.draft_c, ui.FieldSpec {}, { move t => Msg.DraftC { text: t } })
+                v.field("event-time", "Time HH:MM", s.draft_d, ui.FieldSpec {}, { move t => Msg.DraftD { text: t } })
+                v.button("event-add", "Add event", .EventAdd)
+            }
+            5 => {
+                v.text("feed-title", "Feed Reader", ui.StyleId.none())
+                for i in 0..s.feeds.len() {
+                    let furl = base.own(s.feeds[i].url)
+                    let ft = base.own(s.feeds[i].title)
+                    v.row("feed${i}", ui.Box { gap: 4.0 }) { mut v =>
+                        v.text("feedname${i}", short(ft, 50), ui.StyleId.none())
+                        v.button("feedrefresh${i}", "Refresh via engine", .FeedRefresh { url: base.own(furl) })
+                    }
+                }
+                for i in 0..s.feed_items.len() {
+                    v.text("feeditem${i}", "• ${short(s.feed_items[i].title, 80)}", ui.StyleId.none())
+                }
+                v.field("feed-url", "Feed URL", s.draft_b, ui.FieldSpec {}, { move t => Msg.DraftB { text: t } })
+                v.button("feed-add", "Subscribe", .FeedAdd)
+            }
+            6 => {
+                v.text("hist-title", "History", ui.StyleId.none())
+                v.button("hist-clear", "Clear history", .ClearHistory)
+                for i in 0..s.history.len() {
+                    let u = base.own(s.history[i].url)
+                    let t = base.own(s.history[i].title)
+                    v.button("hist${i}", "${short(t, 40)} — ${short(u, 60)}", .GoHit { kind: HIT_HISTORY, id: 0, url: u })
+                }
+            }
+            7 => {
+                v.text("bm-title", "Bookmarks / Speed Dials", ui.StyleId.none())
+                for i in 0..s.bookmarks.len() {
+                    let bid = s.bookmarks[i].id
+                    let u = base.own(s.bookmarks[i].url)
+                    let t = base.own(s.bookmarks[i].title)
+                    v.row("bm${bid}", ui.Box { gap: 4.0 }) { mut v =>
+                        v.button("bmopen${bid}", short("${t} — ${u}", 80), .GoHit { kind: HIT_BOOKMARK, id: bid, url: base.own(u) })
+                    }
+                }
+                v.text("bm-hint", "Use the ★ Bookmark button in the toolbar to save the current page.", ui.StyleId.none())
+            }
+            _ => { v.text("view-?", "Unknown view", ui.StyleId.none()) }
+        }
+    }
+}
+
+// --- engine-needing helpers (called from the inline `on` closure) -----------
+
+fn load_active(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    load_page(mut s, s.active_tab)
+}
+
+fn load_glance(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let r = run_engine(["markdown", base.own(s.glance_url)], 30)
+    if r.ok {
+        s.glance_title = title_of(r.stdout, s.glance_url)
+        s.glance_content = base.own(r.stdout)
+    } else {
+        s.glance_content = "Glance failed to load (${s.glance_url})."
+    }
+}
+
+fn persist(s: State) needs { std.sys.Fs, std.sys.Env } {
+    save_state(s)
+}
+
+fn sync_address(mut s: State) {
+    s.draft_a = active_url(s)
+}
+
+fn arg_value(args: Vec<str>, flag: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1 < args.len() { return base.own(args[i + 1]) }
+    }
+    ""
+}
+
+pub fn main() -> u8 {
+    let args = std.os.args()
+    let profile = arg_value(args, "--profile")
+    let prof = if profile.is_empty() { "Default" } else { profile }
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, ui.WindowHost } {
+        if args.contains("--check-engine") {
+            let r = run_engine(["text", "--html", "<p>engine-ok</p>"], 30)
+            if r.ok && r.stdout.contains("engine-ok") {
+                std.sys.Stdio.write_out("engine ok via ${find_engine()}\n") catch { std.sys.IoError { .. } => return 3u8 }
+                return 0u8
+            }
+            std.sys.Stdio.write_out("engine check failed (find_engine=${find_engine()})\n") catch { std.sys.IoError { .. } => return 3u8 }
+            return 1u8
+        }
+        if args.contains("--headless-load") {
+            var st = State.new(prof)
+            let url = arg_value(args, "--headless-load")
+            let u = if url.is_empty() { "https://example.com" } else { url }
+            st.navigate(1, u)
+            load_page(mut st, 1)
+            let head = short(st.tabs[0].content, 400)
+            std.sys.Stdio.write_out("title: ${st.tabs[0].title}\n${head}\n") catch { std.sys.IoError { .. } => return 3u8 }
+            return if st.tabs[0].failed { 1u8 } else { 0u8 }
+        }
+        var state = load_state(prof)
+        sync_address(mut state)
+        if state.tabs[0].content.is_empty() && state.active_tab != 0 {
+            load_active(mut state)
+        }
+        ui.app.run("Blood Browser", 1280.0, 800.0, state, draw, { mut s, move msg, mut cmds =>
+            match move msg {
+                .AddressTyped { text } => { s.draft_a = text }
+                .QuickTyped { text } => { s.draft_c = text }
+                .DraftB { text } => { s.draft_b = text }
+                .DraftC { text } => { s.draft_c = text }
+                .DraftD { text } => { s.draft_d = text }
+                .Go => {
+                    let u = base.own(s.draft_a)
+                    s.navigate(s.active_tab, u)
+                    load_active(mut s)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .Back => { if s.go_back(s.active_tab) { load_active(mut s) sync_address(mut s) persist(s) } }
+                .Forward => { if s.go_forward(s.active_tab) { load_active(mut s) sync_address(mut s) persist(s) } }
+                .Reload => { load_active(mut s) persist(s) }
+                .Home => { s.navigate(s.active_tab, "https://example.com") load_active(mut s) sync_address(mut s) persist(s) }
+                .NewTab => { s.add_tab("https://example.com", "Personal") load_active(mut s) sync_address(mut s) persist(s) }
+                .CloseTab { id } => { s.close_tab(id) sync_address(mut s) if !s.tabs.is_empty() { load_active(mut s) } persist(s) }
+                .Activate { id } => {
+                    s.activate_tab(id)
+                    sync_address(mut s)
+                    let ix = s.tab_ix(id) ?? return
+                    if s.tabs[ix].content.is_empty() { load_active(mut s) }
+                    persist(s)
+                }
+                .SwitchWs { id } => { s.switch_workspace(id) sync_address(mut s) load_active(mut s) persist(s) }
+                .AddWs => {
+                    let wid = s.add_workspace("Workspace ${s.workspaces.len() + 1}", "Personal")
+                    s.switch_workspace(wid)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .ToggleEssential => { s.toggle_essential(s.active_tab) persist(s) }
+                .ToggleHibernate => { s.toggle_hibernate(s.active_tab) persist(s) }
+                .HibernateOthers => { s.hibernate_others(s.active_tab) persist(s) }
+                .SplitToggle => { s.split_toggle_active() persist(s) }
+                .UnsplitAll => { s.unsplit_all() persist(s) }
+                .Layout { n } => {
+                    if n == 1 { s.set_split_layout(.Horizontal) }
+                    if n == 2 { s.set_split_layout(.Vertical) }
+                    if n == 3 { s.set_split_layout(.Grid) }
+                    persist(s)
+                }
+                .StackActive => {
+                    let vis = s.visible_tabs()
+                    var ids: Vec<u64> = [s.active_tab]
+                    for i in 0..vis.len() {
+                        if vis[i] == s.active_tab && vis.len() > 1 { ids.push(vis[(i + 1) % vis.len()]) }
+                    }
+                    s.create_stack("Stack", ids)
+                    persist(s)
+                }
+                .RunDemoChain => {
+                    s.save_chain("Demo", ["toggle-compact", "split-toggle"])
+                    s.run_chain_named("Demo")
+                    s.status = "Demo chain ran"
+                    persist(s)
+                }
+                .ToggleStack { id } => { s.toggle_stack(id) persist(s) }
+                .GlanceOpenActive => {
+                    let u = if s.draft_a.is_empty() { active_url(s) } else { base.own(s.draft_a) }
+                    s.glance_open(u, "Glance")
+                    load_glance(mut s)
+                    persist(s)
+                }
+                .GlanceClose => { s.glance_close() }
+                .GlanceExpand => { s.glance_expand() load_active(mut s) sync_address(mut s) persist(s) }
+                .GlanceSplit => { s.glance_to_split() persist(s) }
+                .ToggleCompact => { s.toggle_compact() persist(s) }
+                .CycleToolbar => { s.cycle_toolbar_mode() persist(s) }
+                .TogglePanels => { s.settings.show_panels = !s.settings.show_panels persist(s) }
+                .SetView { n } => { s.panel_view = n persist(s) }
+                .BookmarkToggle => {
+                    let t = tab_title(s, s.active_tab)
+                    let u = active_url(s)
+                    let added = s.toggle_bookmark(t, u)
+                    s.status = if added { "Bookmarked ${u}" } else { "Bookmark removed ${u}" }
+                    persist(s)
+                }
+                .Screenshot => {
+                    let path = "${state_dir()}/screenshot.png"
+                    let saved = screenshot_page(s, s.active_tab, path)
+                    s.status = if saved.is_empty() { "Screenshot failed" } else { "Screenshot saved to ${saved}" }
+                }
+                .Pdf => {
+                    let path = "${state_dir()}/page.pdf"
+                    let saved = pdf_page(s, s.active_tab, path)
+                    s.status = if saved.is_empty() { "PDF failed" } else { "PDF saved to ${saved}" }
+                }
+                .SaveSession => { s.save_session("Session") s.status = "Session saved" persist(s) }
+                .RestoreSession { name } => {
+                    let nm = base.own(name)
+                    if s.restore_session(nm) { load_active(mut s) sync_address(mut s) }
+                    persist(s)
+                }
+                .PerWorkspace { id } => {
+                    let ix = s.panel_ix(id) ?? return
+                    let u = base.own(s.panels[ix].url)
+                    s.add_tab(u, "Personal")
+                    load_active(mut s)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .PanelOpen { id } => { s.active_panel = id persist(s) }
+                .PanelAdd => {
+                    let u = base.own(s.draft_b)
+                    if !u.is_empty() {
+                        s.add_panel("Panel", u)
+                        s.status = "Panel added"
+                    }
+                    persist(s)
+                }
+                .PanelRemove { id } => { s.remove_panel(id) persist(s) }
+                .NoteAdd => {
+                    let t = base.own(s.draft_b)
+                    s.add_note(t)
+                    s.draft_b = ""
+                    persist(s)
+                }
+                .NoteDel { id } => { s.remove_note(id) persist(s) }
+                .EventAdd => {
+                    let t = base.own(s.draft_b)
+                    let d = base.own(s.draft_c)
+                    let tm = base.own(s.draft_d)
+                    s.add_event(t, d, tm)
+                    persist(s)
+                }
+                .EventDel { id } => { s.remove_event(id) persist(s) }
+                .MailCompose => {
+                    let to = base.own(s.draft_b)
+                    let subj = base.own(s.draft_c)
+                    let body = base.own(s.draft_d)
+                    s.compose_mail(to, subj, body)
+                    s.status = "Mail composed (local outbox)"
+                    persist(s)
+                }
+                .MailRead { id } => { s.mark_mail_read(id) persist(s) }
+                .FeedAdd => {
+                    let u = base.own(s.draft_b)
+                    if !u.is_empty() {
+                        s.add_feed(u, u)
+                        let added = s.refresh_feed(u)
+                        s.status = "Feed refreshed: ${added} new item(s)"
+                    }
+                    persist(s)
+                }
+                .FeedRefresh { url } => {
+                    let u = base.own(url)
+                    let added = s.refresh_feed(u)
+                    s.status = "Feed refreshed: ${added} new item(s)"
+                    persist(s)
+                }
+                .ClearHistory => { s.clear_history() persist(s) }
+                .GoHit { kind, id, url } => {
+                    let u = base.own(url)
+                    if kind == HIT_TAB {
+                        s.activate_tab(id)
+                    } else if kind == HIT_COMMAND && u.starts_with("chain:") {
+                        s.run_chain_named(u[6..u.len()])
+                    } else if kind == HIT_COMMAND {
+                        dispatch_command(mut s, u)
+                        if u == "next-tab" || u == "prev-tab" || u == "new-tab" || u == "close-tab" { load_active(mut s) }
+                    } else {
+                        s.navigate(s.active_tab, u)
+                        s.panel_view = 0
+                        load_active(mut s)
+                    }
+                    sync_address(mut s)
+                    s.draft_c = ""
+                    persist(s)
+                }
+                .Quit => { persist(s) cmds.quit() }
+            }
+        })
+    }
+}
