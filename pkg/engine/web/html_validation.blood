@@ -87,7 +87,7 @@ priv fn control_pattern(pattern: str, values: [str]) -> bool {
 priv fn pattern_key(pattern: str, value: str, items: u64) -> u64 { std.bytes.load_u64_le(std.hash.blake3("$items ${pattern.len()} $pattern$value"), 0) }
 priv fn pattern_missed(h: Host, n: base.NodeId, pattern: str, value: str, items: [str]) -> bool {
     if h.html_api.fields.get_view(html_key(h, n)) is .Some(i) && h.html_api.data[i].pattern == pattern_key(pattern, value, items.len()) {
-        return h.html_api.data[i.to_owned()].pattern_miss
+        return h.html_api.data[i].pattern_miss
     }
     control_pattern(pattern, items)
 }
