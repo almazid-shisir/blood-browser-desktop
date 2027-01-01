@@ -45,6 +45,15 @@ priv fn ordered_keys(f:Fields) -> Vec<u16> {
 
 pub fn Fields.keys_view(f: Fields) -> [u16] { f.keys.view_of() }
 pub fn Fields.get_view(f: Fields, p: u16) -> Option<view Val> { read_field(f, p) }
+/// The resolved longhand `p` of a style, for packages that must not read the
+/// sealed `props` field directly (Blood 0.30).
+pub fn Resolved.field_view(r: Resolved, p: u16) -> Option<view Val> { r.props.get_view(p) }
+
+/// The longhand keys present on a resolved style (sealed-field accessor).
+pub fn Resolved.field_keys(r: Resolved) -> [u16] { r.props.keys_view() }
+
+/// The parent style index a resolved style inherits from (sealed accessor).
+pub fn Resolved.parent_style(r: Resolved) -> u32 { r.parent }
 priv fn read_field(f: Fields, p: u16) -> Option<view Val> {
     if !has_field(f, p) { return .None }
     .Some(f.values[field_slot(f, p)])

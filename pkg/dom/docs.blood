@@ -120,6 +120,11 @@ pub fn Document.by_id(d: Document, root: base.NodeId, id: base.Atom) -> base.Nod
     best
 }
 
+/// The first node registered under `id`, or `NO_NODE` (sealed `id_heads` accessor).
+pub fn Document.id_head(d: Document, id: base.Atom) -> base.NodeId {
+    if id.ix < d.id_heads.len() { d.id_heads[id.ix] } else { base.NO_NODE }
+}
+
 /// Whether more than one node has `id`, in any tree.
 pub fn Document.id_shared(d: Document, id: base.Atom) -> bool {
     if id == base.NO_ATOM || id.ix >= d.id_heads.len() || d.id_heads[id.ix].is_none() { return false }
