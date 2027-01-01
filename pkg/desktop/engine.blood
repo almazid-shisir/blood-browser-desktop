@@ -20,7 +20,7 @@ pub fn find_engine() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         }
         if seen && last > 0 {
             let cand = "${me[0..last]}/blood-browser"
-            if std.sys.Fs.exists(cand) { return base.own(cand) }
+            if (std.sys.Fs.exists(cand) catch { std.sys.IoError { .. } => false }) { return base.own(cand) }
         }
     }
     "blood-browser"
@@ -56,7 +56,8 @@ pub fn load_page(mut s: State, tab_id: u64) needs { std.sys.Env, std.sys.Fs, std
         s.set_tab_content(tab_id, "Home", "# Blood Browser Desktop\n\nAbout pages are built in. Type a web address to load a real page through the Blood engine.\n", false)
         return
     }
-    let r = run_engine(["markdown", url], 30)
+    let url_arg = base.own(url)
+    let r = run_engine(["markdown", url_arg], 30)
     if r.ok {
         let title = title_of(r.stdout, url)
         s.set_tab_content(tab_id, title, base.own(r.stdout), false)

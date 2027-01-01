@@ -41,7 +41,7 @@ pub fn save_state(s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn load_state_file(profile: str, path: str) -> State needs { std.sys.Fs } {
-    if !std.sys.Fs.exists(path) { return State.new(profile) }
+    if !(std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }) { return State.new(profile) }
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { .. } => return State.new(profile)
         std.Malformed { .. } => return State.new(profile)

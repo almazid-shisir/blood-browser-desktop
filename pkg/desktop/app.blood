@@ -415,7 +415,7 @@ fn load_glance(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
 }
 
 fn persist(s: State) needs { std.sys.Fs, std.sys.Env } {
-    save_state(s)
+    let _ = save_state(s)
 }
 
 fn sync_address(mut s: State) {
@@ -430,10 +430,10 @@ fn arg_value(args: Vec<str>, flag: str) -> str {
 }
 
 pub fn main() -> u8 {
-    let args = std.os.args()
-    let profile = arg_value(args, "--profile")
-    let prof = if profile.is_empty() { "Default" } else { profile }
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let profile = arg_value(args, "--profile")
+        let prof = if profile.is_empty() { "Default" } else { profile }
         if args.contains("--check-engine") {
             let r = run_engine(["text", "--html", "<p>engine-ok</p>"], 30)
             if r.ok && r.stdout.contains("engine-ok") {
@@ -696,14 +696,14 @@ pub fn main() -> u8 {
                     let u = base.own(s.draft_b)
                     if !u.is_empty() {
                         s.add_feed(u, u)
-                        let added = s.refresh_feed(u)
+                        let added = refresh_feed(mut s, u)
                         s.status = "Feed refreshed: ${added} new item(s)"
                     }
                     persist(s)
                 }
                 .FeedRefresh { url } => {
                     let u = base.own(url)
-                    let added = s.refresh_feed(u)
+                    let added = refresh_feed(mut s, u)
                     s.status = "Feed refreshed: ${added} new item(s)"
                     persist(s)
                 }

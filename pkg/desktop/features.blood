@@ -78,7 +78,7 @@ pub fn State.switch_workspace(mut s: State, id: u64) {
         }
     }
     let c = own(s.workspaces[s.workspace_ix(id) ?? 0].container)
-    s.add_tab("https://example.com", c)
+    let _ = s.add_tab("https://example.com", c)
 }
 
 // --- tabs -------------------------------------------------------------------
@@ -94,7 +94,7 @@ pub fn State.add_tab(mut s: State, url: str, container: str) -> u64 {
 pub fn State.close_tab(mut s: State, id: u64) {
     let ix = s.tab_ix(id) ?? return
     let gone_ws = s.tabs[ix].workspace
-    s.tabs.remove(ix)
+    s.tabs.remove(ix) catch { std.NotFound { .. } => return }
     let kept: Vec<u64> = []
     for p in s.split {
         if p != id { kept.push(p) }
@@ -117,7 +117,7 @@ pub fn State.close_tab(mut s: State, id: u64) {
         }
         if s.tabs.len() > 0 { s.active_tab = s.tabs[0].id }
     }
-    if s.tabs.is_empty() { s.add_tab("https://example.com", "Personal") }
+    if s.tabs.is_empty() { let _ = s.add_tab("https://example.com", "Personal") }
 }
 
 pub fn State.activate_tab(mut s: State, id: u64) {
@@ -347,7 +347,7 @@ pub fn State.add_panel(mut s: State, name: str, url: str) -> u64 {
 
 pub fn State.remove_panel(mut s: State, id: u64) {
     let ix = s.panel_ix(id) ?? return
-    s.panels.remove(ix)
+    s.panels.remove(ix) catch { std.NotFound { .. } => return }
     if s.active_panel == id { s.active_panel = 0 }
 }
 
@@ -368,7 +368,7 @@ pub fn State.add_note(mut s: State, text: str) -> u64 {
 pub fn State.remove_note(mut s: State, id: u64) {
     for i in 0..s.notes.len() {
         if s.notes[i].id == id {
-            s.notes.remove(i)
+            s.notes.remove(i) catch { std.NotFound { .. } => return }
             return
         }
     }
@@ -378,7 +378,7 @@ pub fn State.toggle_bookmark(mut s: State, title: str, url: str) -> bool {
     let u = normalize_url(url)
     for i in 0..s.bookmarks.len() {
         if s.bookmarks[i].url == u {
-            s.bookmarks.remove(i)
+            s.bookmarks.remove(i) catch { std.NotFound { .. } => return false }
             return false
         }
     }
@@ -408,15 +408,12 @@ pub fn items_from_links(text: str, feed: str) -> Vec<FeedItem> {
     for line in text.lines() {
         let l = line.trim()
         if l.is_empty() { continue }
-        let title = l
-        let url = l
-        if l.find(" -> ") is .Some(a) {
-            title = l[0..a].trim()
-            url = l[a + 4..].trim()
-        }
-        if !url.starts_with("http") { url = l }
+        let a = l.find(" -> ") catch { std.NotFound { .. } => l.len() }
+        let title = if a < l.len() { own(l[0..a].trim()) } else { own(l) }
+        let found_url = if a < l.len() { own(l[a + 4..l.len()].trim()) } else { own(l) }
+        let url = if found_url.starts_with("http") { found_url } else { own(l) }
         if url.starts_with("http") {
-            out.push(FeedItem { title: own(title), url: own(url), feed: own(feed) })
+            out.push(FeedItem { title: title, url: url, feed: own(feed) })
         }
     }
     out
@@ -447,7 +444,7 @@ pub fn State.add_event(mut s: State, title: str, day: str, time: str) -> u64 {
 pub fn State.remove_event(mut s: State, id: u64) {
     for i in 0..s.events.len() {
         if s.events[i].id == id {
-            s.events.remove(i)
+            s.events.remove(i) catch { std.NotFound { .. } => return }
             return
         }
     }
@@ -597,7 +594,12 @@ pub fn quick_search(s: State, query: str) -> Vec<QuickHit> {
             let ra = out[j].rank
             let ka = out[j].kind
             let ia = out[j].id
-            out[j] = out[j - 1]
+            let pa = own(out[j - 1].label)
+            let pb = own(out[j - 1].url)
+            let rp = out[j - 1].rank
+            let kp = out[j - 1].kind
+            let ip = out[j - 1].id
+            out[j] = QuickHit { kind: kp, rank: rp, id: ip, url: pb, label: pa }
             out[j - 1] = QuickHit { kind: ka, rank: ra, id: ia, url: b, label: a }
             j -= 1
         }
