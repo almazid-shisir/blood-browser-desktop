@@ -531,7 +531,7 @@ pub fn State.move_tool(mut s: State, tool: str, dir: i64) {
     let j = ix.to_i64() + dir
     if j < 0 || j >= s.settings.visible_tools.len().to_i64() { return }
     let other = own(s.settings.visible_tools[j.to_u64()])
-    let mine = own(s.settings.visible_tools[to_u64(ix)])
+    let mine = own(s.settings.visible_tools[ix])
     s.settings.visible_tools[j.to_u64()] = mine
     s.settings.visible_tools[ix] = other
 }
