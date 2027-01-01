@@ -472,12 +472,42 @@ pub fn main() -> u8 {
                     sync_address(mut s)
                     persist(s)
                 }
-                .Back => { if s.go_back(s.active_tab) { load_active(mut s) sync_address(mut s) persist(s) } }
-                .Forward => { if s.go_forward(s.active_tab) { load_active(mut s) sync_address(mut s) persist(s) } }
-                .Reload => { load_active(mut s) persist(s) }
-                .Home => { s.navigate(s.active_tab, "https://example.com") load_active(mut s) sync_address(mut s) persist(s) }
-                .NewTab => { s.add_tab("https://example.com", "Personal") load_active(mut s) sync_address(mut s) persist(s) }
-                .CloseTab { id } => { s.close_tab(id) sync_address(mut s) if !s.tabs.is_empty() { load_active(mut s) } persist(s) }
+                .Back => {
+                    if s.go_back(s.active_tab) {
+                        load_active(mut s)
+                        sync_address(mut s)
+                        persist(s)
+                    }
+                }
+                .Forward => {
+                    if s.go_forward(s.active_tab) {
+                        load_active(mut s)
+                        sync_address(mut s)
+                        persist(s)
+                    }
+                }
+                .Reload => {
+                    load_active(mut s)
+                    persist(s)
+                }
+                .Home => {
+                    s.navigate(s.active_tab, "https://example.com")
+                    load_active(mut s)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .NewTab => {
+                    s.add_tab("https://example.com", "Personal")
+                    load_active(mut s)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .CloseTab { id } => {
+                    s.close_tab(id)
+                    sync_address(mut s)
+                    if !s.tabs.is_empty() { load_active(mut s) }
+                    persist(s)
+                }
                 .Activate { id } => {
                     s.activate_tab(id)
                     sync_address(mut s)
@@ -485,18 +515,38 @@ pub fn main() -> u8 {
                     if s.tabs[ix].content.is_empty() { load_active(mut s) }
                     persist(s)
                 }
-                .SwitchWs { id } => { s.switch_workspace(id) sync_address(mut s) load_active(mut s) persist(s) }
+                .SwitchWs { id } => {
+                    s.switch_workspace(id)
+                    sync_address(mut s)
+                    load_active(mut s)
+                    persist(s)
+                }
                 .AddWs => {
                     let wid = s.add_workspace("Workspace ${s.workspaces.len() + 1}", "Personal")
                     s.switch_workspace(wid)
                     sync_address(mut s)
                     persist(s)
                 }
-                .ToggleEssential => { s.toggle_essential(s.active_tab) persist(s) }
-                .ToggleHibernate => { s.toggle_hibernate(s.active_tab) persist(s) }
-                .HibernateOthers => { s.hibernate_others(s.active_tab) persist(s) }
-                .SplitToggle => { s.split_toggle_active() persist(s) }
-                .UnsplitAll => { s.unsplit_all() persist(s) }
+                .ToggleEssential => {
+                    s.toggle_essential(s.active_tab)
+                    persist(s)
+                }
+                .ToggleHibernate => {
+                    s.toggle_hibernate(s.active_tab)
+                    persist(s)
+                }
+                .HibernateOthers => {
+                    s.hibernate_others(s.active_tab)
+                    persist(s)
+                }
+                .SplitToggle => {
+                    s.split_toggle_active()
+                    persist(s)
+                }
+                .UnsplitAll => {
+                    s.unsplit_all()
+                    persist(s)
+                }
                 .Layout { n } => {
                     if n == 1 { s.set_split_layout(.Horizontal) }
                     if n == 2 { s.set_split_layout(.Vertical) }
@@ -518,7 +568,10 @@ pub fn main() -> u8 {
                     s.status = "Demo chain ran"
                     persist(s)
                 }
-                .ToggleStack { id } => { s.toggle_stack(id) persist(s) }
+                .ToggleStack { id } => {
+                    s.toggle_stack(id)
+                    persist(s)
+                }
                 .GlanceOpenActive => {
                     let u = if s.draft_a.is_empty() { active_url(s) } else { base.own(s.draft_a) }
                     s.glance_open(u, "Glance")
@@ -526,12 +579,32 @@ pub fn main() -> u8 {
                     persist(s)
                 }
                 .GlanceClose => { s.glance_close() }
-                .GlanceExpand => { s.glance_expand() load_active(mut s) sync_address(mut s) persist(s) }
-                .GlanceSplit => { s.glance_to_split() persist(s) }
-                .ToggleCompact => { s.toggle_compact() persist(s) }
-                .CycleToolbar => { s.cycle_toolbar_mode() persist(s) }
-                .TogglePanels => { s.settings.show_panels = !s.settings.show_panels persist(s) }
-                .SetView { n } => { s.panel_view = n persist(s) }
+                .GlanceExpand => {
+                    s.glance_expand()
+                    load_active(mut s)
+                    sync_address(mut s)
+                    persist(s)
+                }
+                .GlanceSplit => {
+                    s.glance_to_split()
+                    persist(s)
+                }
+                .ToggleCompact => {
+                    s.toggle_compact()
+                    persist(s)
+                }
+                .CycleToolbar => {
+                    s.cycle_toolbar_mode()
+                    persist(s)
+                }
+                .TogglePanels => {
+                    s.settings.show_panels = !s.settings.show_panels
+                    persist(s)
+                }
+                .SetView { n } => {
+                    s.panel_view = n
+                    persist(s)
+                }
                 .BookmarkToggle => {
                     let t = tab_title(s, s.active_tab)
                     let u = active_url(s)
@@ -549,10 +622,17 @@ pub fn main() -> u8 {
                     let saved = pdf_page(s, s.active_tab, path)
                     s.status = if saved.is_empty() { "PDF failed" } else { "PDF saved to ${saved}" }
                 }
-                .SaveSession => { s.save_session("Session") s.status = "Session saved" persist(s) }
+                .SaveSession => {
+                    s.save_session("Session")
+                    s.status = "Session saved"
+                    persist(s)
+                }
                 .RestoreSession { name } => {
                     let nm = base.own(name)
-                    if s.restore_session(nm) { load_active(mut s) sync_address(mut s) }
+                    if s.restore_session(nm) {
+                        load_active(mut s)
+                        sync_address(mut s)
+                    }
                     persist(s)
                 }
                 .PerWorkspace { id } => {
@@ -563,7 +643,10 @@ pub fn main() -> u8 {
                     sync_address(mut s)
                     persist(s)
                 }
-                .PanelOpen { id } => { s.active_panel = id persist(s) }
+                .PanelOpen { id } => {
+                    s.active_panel = id
+                    persist(s)
+                }
                 .PanelAdd => {
                     let u = base.own(s.draft_b)
                     if !u.is_empty() {
@@ -572,14 +655,20 @@ pub fn main() -> u8 {
                     }
                     persist(s)
                 }
-                .PanelRemove { id } => { s.remove_panel(id) persist(s) }
+                .PanelRemove { id } => {
+                    s.remove_panel(id)
+                    persist(s)
+                }
                 .NoteAdd => {
                     let t = base.own(s.draft_b)
                     s.add_note(t)
                     s.draft_b = ""
                     persist(s)
                 }
-                .NoteDel { id } => { s.remove_note(id) persist(s) }
+                .NoteDel { id } => {
+                    s.remove_note(id)
+                    persist(s)
+                }
                 .EventAdd => {
                     let t = base.own(s.draft_b)
                     let d = base.own(s.draft_c)
@@ -587,7 +676,10 @@ pub fn main() -> u8 {
                     s.add_event(t, d, tm)
                     persist(s)
                 }
-                .EventDel { id } => { s.remove_event(id) persist(s) }
+                .EventDel { id } => {
+                    s.remove_event(id)
+                    persist(s)
+                }
                 .MailCompose => {
                     let to = base.own(s.draft_b)
                     let subj = base.own(s.draft_c)
@@ -596,7 +688,10 @@ pub fn main() -> u8 {
                     s.status = "Mail composed (local outbox)"
                     persist(s)
                 }
-                .MailRead { id } => { s.mark_mail_read(id) persist(s) }
+                .MailRead { id } => {
+                    s.mark_mail_read(id)
+                    persist(s)
+                }
                 .FeedAdd => {
                     let u = base.own(s.draft_b)
                     if !u.is_empty() {
@@ -612,7 +707,10 @@ pub fn main() -> u8 {
                     s.status = "Feed refreshed: ${added} new item(s)"
                     persist(s)
                 }
-                .ClearHistory => { s.clear_history() persist(s) }
+                .ClearHistory => {
+                    s.clear_history()
+                    persist(s)
+                }
                 .GoHit { kind, id, url } => {
                     let u = base.own(url)
                     if kind == HIT_TAB {
@@ -631,7 +729,10 @@ pub fn main() -> u8 {
                     s.draft_c = ""
                     persist(s)
                 }
-                .Quit => { persist(s) cmds.quit() }
+                .Quit => {
+                    persist(s)
+                    cmds.quit()
+                }
             }
         })
     }

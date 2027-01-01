@@ -84,7 +84,7 @@ pub fn pdf_page(s: State, tab_id: u64, out_path: str) -> str needs { std.sys.Env
 }
 
 /// Refresh one feed by listing the engine's links for its URL.
-pub fn refresh_feed(mut s: State, feed_url: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } -> u64 {
+pub fn refresh_feed(mut s: State, feed_url: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let r = run_engine(["links", base.own(feed_url)], 30)
     if !r.ok { return 0 }
     let items = items_from_links(r.stdout, feed_url)
