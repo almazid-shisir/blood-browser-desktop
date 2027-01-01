@@ -40,7 +40,7 @@ priv fn named_twice(d: dom.Document, scripts: Scripts, first: base.NodeId, name:
             let at = d.id_head(id)
             while at.is_some() {
                 if at != first && d.root_of(at) == d.root { return true }
-                at = d.nodes[at.ix].id_next
+                at = d.id_next_of(at)
             }
         }
     }

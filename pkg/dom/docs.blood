@@ -120,6 +120,11 @@ pub fn Document.by_id(d: Document, root: base.NodeId, id: base.Atom) -> base.Nod
     best
 }
 
+/// The next node registered under the same id as `at` (sealed `id_next` accessor).
+pub fn Document.id_next_of(d: Document, at: base.NodeId) -> base.NodeId {
+    if at.ix < d.nodes.len() { d.nodes[at.ix].id_next } else { base.NO_NODE }
+}
+
 /// The first node registered under `id`, or `NO_NODE` (sealed `id_heads` accessor).
 pub fn Document.id_head(d: Document, id: base.Atom) -> base.NodeId {
     if id.ix < d.id_heads.len() { d.id_heads[id.ix] } else { base.NO_NODE }

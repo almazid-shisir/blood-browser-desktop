@@ -63,7 +63,7 @@ priv fn plan_decodes(cache:Cache,v:View,page:base.Rect) -> Vec<DecodeJob> {
                 let area = content_box(v,b)
                 let dst = snap(fit_object(v.css,s,area,object_natural(v,b,i,s)),v.scale)
                 if !dst.intersect(snap(area,v.scale)).intersect(clip).is_empty() {
-                    request_decode(mut batch,cache,v,i.to_owned(),dst)
+                    request_decode(mut batch,cache,v,i,dst)
                 }
             }
         }

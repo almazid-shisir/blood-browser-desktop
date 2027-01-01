@@ -19,7 +19,7 @@ priv fn near_target(doc: dom.Document, n: base.NodeId, targets: Map<u32, u32>, h
         if at.is_none() { break }
         let id = doc.nodes[at.ix].id
         if id != base.NO_ATOM {
-            if targets.get_view(id.ix) is .Some(t) { if t.to_owned() == at.ix { return at } }
+            if targets.get_view(id.ix) is .Some(t) { if t == at.ix { return at } }
         }
         at = doc.nodes[at.ix].parent
     }
