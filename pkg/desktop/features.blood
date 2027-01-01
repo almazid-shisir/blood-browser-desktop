@@ -94,6 +94,7 @@ pub fn State.add_tab(mut s: State, url: str, container: str) -> u64 {
 pub fn State.close_tab(mut s: State, id: u64) {
     let ix = s.tab_ix(id) ?? return
     let gone_ws = s.tabs[ix].workspace
+    let neighbour: u64 = if ix > 0 { s.tabs[ix - 1].id } else if s.tabs.len() > 1 { s.tabs[ix + 1].id } else { 0 }
     s.tabs.remove(ix) catch { std.NotFound { .. } => return }
     let kept: Vec<u64> = []
     for p in s.split {
@@ -102,6 +103,10 @@ pub fn State.close_tab(mut s: State, id: u64) {
     s.split = kept
     if s.active_tab == id {
         s.active_tab = 0
+        if neighbour != 0 && s.tab_ix(neighbour).is_some() {
+            s.activate_tab(neighbour)
+            return
+        }
         for i in 0..s.tabs.len() {
             if s.tabs[i].workspace == gone_ws {
                 s.active_tab = s.tabs[i].id
@@ -211,11 +216,15 @@ pub fn State.visible_tabs(s: State) -> Vec<u64> {
             let six = s.stack_ix(s.tabs[i].stack) ?? continue
             if s.stacks[six].collapsed {
                 // only the first member of a collapsed stack stays visible
-                let first = true
+                let first_id: u64 = 0
+                let found = false
                 for j in 0..s.tabs.len() {
-                    if s.tabs[j].stack == s.tabs[i].stack && s.tabs[j].workspace == s.active_workspace { first = s.tabs[j].id == s.tabs[i].id }
+                    if !found && s.tabs[j].stack == s.tabs[i].stack && s.tabs[j].workspace == s.active_workspace {
+                        first_id = s.tabs[j].id
+                        found = true
+                    }
                 }
-                if !first { continue }
+                if s.tabs[i].id != first_id { continue }
             }
         }
         out.push(s.tabs[i].id)
@@ -588,7 +597,7 @@ pub fn quick_search(s: State, query: str) -> Vec<QuickHit> {
     // stable insertion sort by (rank, label): result sets are small
     for i in 1..out.len() {
         let j = i
-        while j > 0 && (out[j].rank < out[j - 1].rank || (out[j].rank == out[j - 1].rank && out[j].label > out[j - 1].label)) {
+        while j > 0 && (out[j].rank < out[j - 1].rank || (out[j].rank == out[j - 1].rank && out[j].label < out[j - 1].label)) {
             let a = own(out[j].label)
             let b = own(out[j].url)
             let ra = out[j].rank

@@ -22,17 +22,20 @@ test "title_of uses the first heading, then the first line" {
 test "workspaces isolate tabs and switching lands on their tabs" {
     let s = State.new("T")
     let work = s.add_workspace("Work", "Work")
+    s.switch_workspace(work)
+    let work_tab = s.active_tab
     let wt = s.add_tab("https://work.test", "Work")
-    assert s.active_tab == wt && s.tabs.len() == 2
+    assert s.active_tab == wt && s.tabs.len() == 3
+    assert s.visible_tabs() == [work_tab, wt]
     s.switch_workspace(1)
     assert s.active_workspace == 1 && s.active_tab == 1
     assert s.visible_tabs() == [1]
     s.switch_workspace(work)
-    assert s.active_tab == wt && s.visible_tabs() == [wt]
+    assert s.active_tab == work_tab && s.visible_tabs() == [work_tab, wt]
     // an empty workspace gets a fresh tab on switch
     let empty = s.add_workspace("Empty", "Personal")
     s.switch_workspace(empty)
-    assert s.tabs.len() == 3 && s.visible_tabs().len() == 1
+    assert s.tabs.len() == 4 && s.visible_tabs().len() == 1
 }
 
 test "essential tabs stay visible in every workspace" {
@@ -276,5 +279,5 @@ test "profile file names are sanitized" {
     assert profile_file_name("Default") == "Default"
     assert profile_file_name("my profile!") == "my-profile-"
     assert profile_file_name("") == "Default"
-    assert profile_file_name("../../etc") == "----etc"
+    assert profile_file_name("../../etc") == "------etc"
 }
