@@ -211,7 +211,7 @@ pub fn State.visible_tabs(s: State) -> Vec<u64> {
             let six = s.stack_ix(s.tabs[i].stack) ?? continue
             if s.stacks[six].collapsed {
                 // only the first member of a collapsed stack stays visible
-                var first = true
+                let first = true
                 for j in 0..s.tabs.len() {
                     if s.tabs[j].stack == s.tabs[i].stack && s.tabs[j].workspace == s.active_workspace { first = s.tabs[j].id == s.tabs[i].id }
                 }
@@ -226,7 +226,7 @@ pub fn State.visible_tabs(s: State) -> Vec<u64> {
 pub fn State.step_tab(mut s: State, dir: i64) {
     let vis = s.visible_tabs()
     if vis.len() == 0 { return }
-    var ix: u64 = 0
+    let ix: u64 = 0
     for i in 0..vis.len() {
         if vis[i] == s.active_tab { ix = i }
     }
@@ -408,8 +408,8 @@ pub fn items_from_links(text: str, feed: str) -> Vec<FeedItem> {
     for line in text.lines() {
         let l = line.trim()
         if l.is_empty() { continue }
-        var title = l
-        var url = l
+        let title = l
+        let url = l
         if l.find(" -> ") is .Some(a) {
             title = l[0..a].trim()
             url = l[a + 4..].trim()
@@ -423,9 +423,9 @@ pub fn items_from_links(text: str, feed: str) -> Vec<FeedItem> {
 }
 
 pub fn State.add_feed_items(mut s: State, items: Vec<FeedItem>) -> u64 {
-    var added: u64 = 0
+    let added: u64 = 0
     for it in items {
-        var dup = false
+        let dup = false
         for old in s.feed_items {
             if old.url == it.url { dup = true }
         }
@@ -468,7 +468,7 @@ pub fn State.mark_mail_read(mut s: State, id: u64) {
 }
 
 pub fn State.unread_mail(s: State) -> u64 {
-    var n: u64 = 0
+    let n: u64 = 0
     for m in s.mail {
         if !m.read { n += 1 }
     }
@@ -492,7 +492,7 @@ pub fn State.save_session(mut s: State, name: str) {
 }
 
 pub fn State.restore_session(mut s: State, name: str) -> bool {
-    var found: Option<Vec<TabRef>> = .None
+    let found: Option<Vec<TabRef>> = .None
     for i in 0..s.sessions.len() {
         if s.sessions[i].name == name { found = .Some(s.sessions[i].tabs.clone()) }
     }
@@ -562,7 +562,7 @@ priv fn hit_rank(label: str, url: str, q: str) -> Option<u64> {
 /// Ranked search over tabs, bookmarks, history, feeds and commands.
 pub fn quick_search(s: State, query: str) -> Vec<QuickHit> {
     let q = std.text.ascii_lower_str(query.trim())
-    var out: Vec<QuickHit> = []
+    let out: Vec<QuickHit> = []
     if q.is_empty() { return out }
     for i in 0..s.tabs.len() {
         let r = hit_rank(s.tabs[i].title, s.tabs[i].url, q) ?? continue
@@ -590,7 +590,7 @@ pub fn quick_search(s: State, query: str) -> Vec<QuickHit> {
     }
     // stable insertion sort by (rank, label): result sets are small
     for i in 1..out.len() {
-        var j = i
+        let j = i
         while j > 0 && (out[j].rank < out[j - 1].rank || (out[j].rank == out[j - 1].rank && out[j].label > out[j - 1].label)) {
             let a = own(out[j].label)
             let b = own(out[j].url)
@@ -681,7 +681,7 @@ pub fn dispatch_command(mut s: State, cmd: str) -> bool {
 }
 
 pub fn State.save_chain(mut s: State, name: str, commands: Vec<str>) {
-    var stored: Vec<str> = []
+    let stored: Vec<str> = []
     for c in commands { stored.push(base.own(c)) }
     for i in 0..s.chains.len() {
         if s.chains[i].name == name {
@@ -694,7 +694,7 @@ pub fn State.save_chain(mut s: State, name: str, commands: Vec<str>) {
 
 /// Run a Command Chain: a saved sequence of command ids in order.
 pub fn run_chain(mut s: State, chain: Vec<str>) -> u64 {
-    var done: u64 = 0
+    let done: u64 = 0
     for c in chain {
         if dispatch_command(mut s, c) { done += 1 }
     }
@@ -702,7 +702,7 @@ pub fn run_chain(mut s: State, chain: Vec<str>) -> u64 {
 }
 
 pub fn State.run_chain_named(mut s: State, name: str) -> u64 {
-    var cmds: Vec<str> = []
+    let cmds: Vec<str> = []
     for i in 0..s.chains.len() {
         if s.chains[i].name == name { cmds = s.chains[i].commands.clone() }
     }

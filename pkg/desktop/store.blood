@@ -46,7 +46,7 @@ pub fn load_state_file(profile: str, path: str) -> State needs { std.sys.Fs } {
         std.sys.IoError { .. } => return State.new(profile)
         std.Malformed { .. } => return State.new(profile)
     }
-    var st = std.json.decode<State>(text) catch { std.json.Bad { .. } => return State.new(profile) }
+    let st = std.json.decode<State>(text) catch { std.json.Bad { .. } => return State.new(profile) }
     if st.version != 1 { return State.new(profile) }
     if st.tabs.is_empty() { st.add_tab("https://example.com", "Personal") }
     st

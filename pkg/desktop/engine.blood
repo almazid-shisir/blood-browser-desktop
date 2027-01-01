@@ -10,8 +10,8 @@ pub fn find_engine() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if !env.is_empty() { return base.own(env) }
     let me = std.sys.Process.self_path() ?? ""
     if !me.is_empty() {
-        var last: u64 = 0
-        var seen = false
+        let last: u64 = 0
+        let seen = false
         for i in 0..me.len() {
             if me.byte(i) == 47u8 {
                 last = i
@@ -35,7 +35,7 @@ pub struct EngineResult {
 /// Run the engine with `args`, capturing stdout. `secs` is the wall-clock cap.
 pub fn run_engine(args: Vec<str>, secs: u64) -> EngineResult needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let exe = find_engine()
-    var cmd = std.sys.command(exe)
+    let cmd = std.sys.command(exe)
     for a in args {
         std.sys.arg(mut cmd, a)
     }

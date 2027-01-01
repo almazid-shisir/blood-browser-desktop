@@ -60,7 +60,7 @@ pub enum Msg {
 
 fn short(s: str, n: u64) -> str {
     if s.len() <= n { return base.own(s) }
-    var end = n
+    let end = n
     while end > 0 {
         let b = s.byte(end)
         if b < 128u8 || b >= 192u8 { break }
@@ -157,7 +157,7 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
         let vis = s.visible_tabs()
         for id in vis {
             let ix = s.tab_ix(id) ?? continue
-            var label = ""
+            let label = ""
             if s.tabs[ix].id == s.active_tab { label = "▶ " }
             if s.tabs[ix].essential { label = "${label}★ " }
             if s.tabs[ix].hibernated { label = "${label}(sleeping) " }
@@ -217,7 +217,7 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
             v.field("quick", "Quick Commands", s.draft_c, ui.FieldSpec {}, { move t => Msg.QuickTyped { text: t } })
             if !s.draft_c.is_empty() {
                 let hits = quick_search(s, s.draft_c)
-                var shown: u64 = 0
+                let shown: u64 = 0
                 for h in hits {
                     if shown >= 8 { break }
                     shown += 1
@@ -271,7 +271,7 @@ fn draw_panes(s: State, mut v: ui.View<Msg>) {
     }
     if s.split_layout is .Grid {
         v.col("splitgrid", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-            var ix: u64 = 0
+            let ix: u64 = 0
             while ix < s.split.len() {
                 v.row("splitgrow${ix}", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
                     draw_pane(s, s.split[ix], mut v)
@@ -444,7 +444,7 @@ pub fn main() -> u8 {
             return 1u8
         }
         if args.contains("--headless-load") {
-            var st = State.new(prof)
+            let st = State.new(prof)
             let url = arg_value(args, "--headless-load")
             let u = if url.is_empty() { "https://example.com" } else { url }
             st.navigate(1, u)
@@ -453,7 +453,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out("title: ${st.tabs[0].title}\n${head}\n") catch { std.sys.IoError { .. } => return 3u8 }
             return if st.tabs[0].failed { 1u8 } else { 0u8 }
         }
-        var state = load_state(prof)
+        let state = load_state(prof)
         sync_address(mut state)
         if state.tabs[0].content.is_empty() && state.active_tab != 0 {
             load_active(mut state)
@@ -505,7 +505,7 @@ pub fn main() -> u8 {
                 }
                 .StackActive => {
                     let vis = s.visible_tabs()
-                    var ids: Vec<u64> = [s.active_tab]
+                    let ids: Vec<u64> = [s.active_tab]
                     for i in 0..vis.len() {
                         if vis[i] == s.active_tab && vis.len() > 1 { ids.push(vis[(i + 1) % vis.len()]) }
                     }

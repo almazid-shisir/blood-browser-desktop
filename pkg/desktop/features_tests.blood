@@ -20,7 +20,7 @@ test "title_of uses the first heading, then the first line" {
 }
 
 test "workspaces isolate tabs and switching lands on their tabs" {
-    var s = State.new("T")
+    let s = State.new("T")
     let work = s.add_workspace("Work", "Work")
     let wt = s.add_tab("https://work.test", "Work")
     assert s.active_tab == wt && s.tabs.len() == 2
@@ -36,7 +36,7 @@ test "workspaces isolate tabs and switching lands on their tabs" {
 }
 
 test "essential tabs stay visible in every workspace" {
-    var s = State.new("T")
+    let s = State.new("T")
     let other = s.add_workspace("Other", "Personal")
     s.toggle_essential(1)
     s.switch_workspace(other)
@@ -45,7 +45,7 @@ test "essential tabs stay visible in every workspace" {
 }
 
 test "back and forward walk per-tab history" {
-    var s = State.new("T")
+    let s = State.new("T")
     s.navigate(1, "https://a.test")
     s.navigate(1, "https://b.test")
     assert s.tabs[0].url == "https://b.test"
@@ -56,7 +56,7 @@ test "back and forward walk per-tab history" {
 }
 
 test "closing the last tab opens a home tab; closing active picks a neighbour" {
-    var s = State.new("T")
+    let s = State.new("T")
     let t2 = s.add_tab("https://two.test", "Personal")
     let t3 = s.add_tab("https://three.test", "Personal")
     assert s.active_tab == t3
@@ -68,7 +68,7 @@ test "closing the last tab opens a home tab; closing active picks a neighbour" {
 }
 
 test "hibernation wakes on activation and zoom clamps" {
-    var s = State.new("T")
+    let s = State.new("T")
     let t2 = s.add_tab("https://two.test", "Personal")
     s.hibernate_others(1)
     assert s.tabs[1].hibernated
@@ -81,7 +81,7 @@ test "hibernation wakes on activation and zoom clamps" {
 }
 
 test "collapsed stacks show only their first tab" {
-    var s = State.new("T")
+    let s = State.new("T")
     let t2 = s.add_tab("https://two.test", "Personal")
     let t3 = s.add_tab("https://three.test", "Personal")
     let st = s.create_stack("Research", [t2, t3])
@@ -96,7 +96,7 @@ test "collapsed stacks show only their first tab" {
 }
 
 test "split view toggles, caps at four panes and unsplits" {
-    var s = State.new("T")
+    let s = State.new("T")
     let t2 = s.add_tab("https://two.test", "Personal")
     let t3 = s.add_tab("https://three.test", "Personal")
     let t4 = s.add_tab("https://four.test", "Personal")
@@ -117,7 +117,7 @@ test "split view toggles, caps at four panes and unsplits" {
 }
 
 test "glance opens without switching, expands to a tab, or joins split" {
-    var s = State.new("T")
+    let s = State.new("T")
     s.glance_open("https://peek.test", "Peek")
     assert s.glance_open && s.glance_url == "https://peek.test" && s.active_tab == 1
     let id = s.glance_expand()
@@ -131,7 +131,7 @@ test "glance opens without switching, expands to a tab, or joins split" {
 }
 
 test "panels, notes, bookmarks and history work" {
-    var s = State.new("T")
+    let s = State.new("T")
     let p = s.add_panel("Chat", "https://chat.test")
     s.active_panel = p
     assert s.panels.len() == 1 && s.panels[0].url == "https://chat.test"
@@ -152,7 +152,7 @@ test "panels, notes, bookmarks and history work" {
 }
 
 test "feeds parse link lines and dedupe; calendar and mail store locally" {
-    var s = State.new("T")
+    let s = State.new("T")
     let items = items_from_links("First Post -> https://a.test/1\nhttps://b.test/2\nnot a link line\n", "https://a.test/feed")
     assert items.len() == 2 && items[0].title == "First Post" && items[0].url == "https://a.test/1"
     assert s.add_feed_items(items.clone()) == 2
@@ -173,7 +173,7 @@ test "feeds parse link lines and dedupe; calendar and mail store locally" {
 }
 
 test "sessions snapshot tabs and restore into a new workspace" {
-    var s = State.new("T")
+    let s = State.new("T")
     s.add_tab("https://one.test", "Personal")
     s.save_session("Morning")
     assert s.sessions.len() == 1 && s.sessions[0].tabs.len() == 2
@@ -184,7 +184,7 @@ test "sessions snapshot tabs and restore into a new workspace" {
 }
 
 test "settings: compact, toolbar modes and tool reordering" {
-    var s = State.new("T")
+    let s = State.new("T")
     assert !s.settings.compact
     s.toggle_compact()
     assert s.settings.compact
@@ -202,14 +202,14 @@ test "settings: compact, toolbar modes and tool reordering" {
 }
 
 test "quick search ranks title hits first and finds commands" {
-    var s = State.new("T")
+    let s = State.new("T")
     let t2 = s.add_tab("https://zoo.test/animals", "Personal")
     s.set_tab_content(t2, "Zoo animals", "", false)
     s.toggle_bookmark("Animal facts", "https://facts.test")
     let hits = quick_search(s, "zoo")
     assert hits.len() >= 1 && hits[0].kind == HIT_TAB && hits[0].label == "Zoo animals"
     let cmds = quick_search(s, "split-toggle")
-    var found = false
+    let found = false
     for h in cmds {
         if h.kind == HIT_COMMAND && h.url == "split-toggle" { found = true }
     }
@@ -230,19 +230,19 @@ test "gestures, spatial navigation and command chains" {
     assert spatial_move(2, 3, 9, 3) == 2
     assert spatial_move(0, 3, 9, 0) == 0
     assert spatial_move(8, 3, 9, 1) == 8
-    var s = State.new("T")
+    let s = State.new("T")
     let done = run_chain(mut s, ["toggle-compact", "zoom-in", "bogus-command", "layout-grid"])
     assert done == 3 && s.settings.compact && s.split_layout is .Grid && s.tabs[0].zoom == 110
     assert !dispatch_command(mut s, "bogus-command")
 }
 
 test "state survives a JSON round trip and a store file" {
-    var s = State.new("RoundTrip")
+    let s = State.new("RoundTrip")
     s.add_tab("https://one.test", "Work")
     s.add_note("persist me")
     s.add_workspace("Work", "Work")
     let text = std.json.encode<State>(s)
-    var k = std.json.decode<State>(text) catch { std.json.Bad { .. } => State.new("Bad") }
+    let k = std.json.decode<State>(text) catch { std.json.Bad { .. } => State.new("Bad") }
     assert k.tabs.len() == s.tabs.len() && k.workspaces.len() == 2 && k.notes[0].text == "persist me"
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("blood-desktop")?
@@ -257,12 +257,12 @@ test "state survives a JSON round trip and a store file" {
 }
 
 test "named command chains save, appear in quick search and run" {
-    var s = State.new("T")
+    let s = State.new("T")
     s.save_chain("Demo", ["toggle-compact", "zoom-in"])
     s.save_chain("Demo", ["toggle-compact", "zoom-in", "zoom-in"])
     assert s.chains.len() == 1 && s.chains[0].commands.len() == 3
     let hits = quick_search(s, "demo")
-    var found = false
+    let found = false
     for h in hits {
         if h.url == "chain:Demo" { found = true }
     }
