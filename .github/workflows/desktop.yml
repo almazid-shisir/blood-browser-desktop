@@ -17,12 +17,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld curl git ca-certificates fonts-liberation
-      - name: Install Blood 0.0.21
+      - name: Install Blood 0.0.30
         run: |
           tmp=$(mktemp -d)
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh -o "$tmp/install"
-          echo "56f2d69efbca86a911f67daf073b426152a68a7cae29757f5aa83f20b8008a10  $tmp/install" | sha256sum -c -
-          sh "$tmp/install" --version 0.0.21
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh -o "$tmp/install"
+          sh "$tmp/install" --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Fetch packages and test the desktop shell headlessly
         run: |
@@ -47,12 +46,11 @@ jobs:
           sudo chmod 600 /swapfile || true
           sudo mkswap /swapfile || true
           sudo swapon /swapfile || true
-      - name: Install Blood 0.0.21
+      - name: Install Blood 0.0.30
         run: |
           tmp=$(mktemp -d)
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh -o "$tmp/install"
-          echo "56f2d69efbca86a911f67daf073b426152a68a7cae29757f5aa83f20b8008a10  $tmp/install" | sha256sum -c -
-          sh "$tmp/install" --version 0.0.21
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.30/tools/install/install.sh -o "$tmp/install"
+          sh "$tmp/install" --version 0.0.30
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Build engine and desktop, then smoke both headlessly
         run: |

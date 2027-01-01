@@ -9,7 +9,7 @@ around it: sidebar tabs, workspaces, split view, glance, stacks, web
 panels, and built-in Notes/Mail/Calendar/Feeds/Bookmarks/History/Dashboard.
 
 ```sh
-# engine (one-off, pinned Blood 0.0.21 toolchain auto-selected by workspace.blood)
+# engine (one-off, pinned Blood 0.0.30 toolchain auto-selected by workspace.blood)
 blood build app.main -o blood-browser
 # desktop shell
 blood pkg fetch

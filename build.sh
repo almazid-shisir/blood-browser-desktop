@@ -6,14 +6,14 @@ set -eu
 
 if [ -n "${BLOOD:-}" ]; then
     B=$BLOOD
-elif [ -x "$HOME/.blood/toolchains/v0.0.21/blood" ]; then
-    B=$HOME/.blood/toolchains/v0.0.21/blood
+elif [ -x "$HOME/.blood/toolchains/v0.0.30/blood" ]; then
+    B=$HOME/.blood/toolchains/v0.0.30/blood
 elif command -v blood >/dev/null 2>&1; then
     B=blood
-    BLOOD_TOOLCHAIN=0.0.21
+    BLOOD_TOOLCHAIN=0.0.30
     export BLOOD_TOOLCHAIN
 else
-    echo "blood not found: install Blood 0.0.21 (see README)" >&2
+    echo "blood not found: install Blood 0.0.30 (see README)" >&2
     exit 1
 fi
 
